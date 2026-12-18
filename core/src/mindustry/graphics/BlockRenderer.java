@@ -54,6 +54,8 @@ public class BlockRenderer{
     private int lastCamX, lastCamY, lastRangeX, lastRangeY;
     private Team lastTeam;
     private float brokenFade = 0f;
+    /** Дополнительные проходы отрисовки (CameraViewFrag) не должны повторно вызывать renderUpdate у пола - иначе эффекты спавнятся чаще. */
+    public boolean skipRenderUpdates;
     private FrameBuffer shadows = new FrameBuffer();
     private FrameBuffer dark = new FrameBuffer();
     private Seq<Building> outArray2 = new Seq<>();
@@ -536,7 +538,7 @@ public class BlockRenderer{
         int rangex = (int)(camera.width / tilesize / 2);
         int rangey = (int)(camera.height / tilesize / 2);
 
-        if(!state.isPaused()){
+        if(!state.isPaused() && !skipRenderUpdates){
             int updates = updateFloors.size;
             var uitems = updateFloors.items;
             for(int i = 0; i < updates; i++){

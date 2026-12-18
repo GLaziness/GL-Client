@@ -183,7 +183,7 @@ class ClientLogic {
 
         Events.on(BlockDestroyEvent::class.java) {
             if (it.tile.block() is PowerVoid) {
-                NetClient.findCoords(ui.chatfrag.addMsg(bundle.format("client.voidwarn", it.tile.x.toString(), it.tile.y.toString()))) // FINISHME: Awful way to circumvent arc formatting numerics with commas at thousandth places
+                NetClient.findCoords(ui.chatfrag.addAlert(bundle.format("client.voidwarn", it.tile.x.toString(), it.tile.y.toString()))) // FINISHME: Awful way to circumvent arc formatting numerics with commas at thousandth places
             }
         }
 
@@ -205,12 +205,13 @@ class ClientLogic {
                             turretVoidWarnPlayer = event.unit.player
                             turretVoidWarnCount = 1
                             val message = bundle.format("client.turretvoidwarn", getName(event.unit), event.tile.x.toString(), event.tile.y.toString(), void.tileX().toString(), void.tileY().toString()) // FINISHME: Awful way to circumvent arc formatting numerics with commas at thousandth places
-                            turretVoidWarnMsg = ui.chatfrag.addMsg(message)
+                            turretVoidWarnMsg = ui.chatfrag.addAlert(message)
                             NetClient.findCoords(turretVoidWarnMsg)
                         } else {
-                            ui.chatfrag.messages.remove(turretVoidWarnMsg)
-                            ui.chatfrag.messages.insert(0, turretVoidWarnMsg)
-                            ui.chatfrag.doFade(6f) // Reset fading
+                            val target = ui.chatfrag.alertTarget()
+                            target.remove(turretVoidWarnMsg)
+                            target.insert(0, turretVoidWarnMsg)
+                            ui.chatfrag.refreshAlert(turretVoidWarnMsg!!, 6f) // Reset fading
                             turretVoidWarnMsg!!.prefix = "[scarlet](x${++turretVoidWarnCount}) "
                             turretVoidWarnMsg!!.format()
                         }
@@ -231,10 +232,10 @@ class ClientLogic {
                 }
                 if (count == 0) return@on // No need to warn
 
-                // GL: the same player breaking links on node after node keeps writing into one message, not a new one per node
+                // The same player breaking links on node after node keeps writing into one message instead of one per node
                 val msg = powerWarnMsg
                 val stack = msg != null && powerWarnPlayer == event.player && !msg.message.isNullOrEmpty() &&
-                    Time.timeSinceMillis(lastPowerWarn) < powerWarnWindow && ui.chatfrag.messages.indexOf(msg) in 0..8
+                    Time.timeSinceMillis(lastPowerWarn) < powerWarnWindow && ui.chatfrag.alertTarget().indexOf(msg) in 0..8
                 if (!stack) {
                     powerWarnLinks = 0
                     powerWarnNodes.clear()
@@ -256,14 +257,14 @@ class ClientLogic {
                 lastWarnPos.set(event.tile.tileX().toFloat(), event.tile.tileY().toFloat())
                 if (!stack) {
                     event.tile.disconnections = count
-                    event.tile.message = ui.chatfrag.addMsg(message)
+                    event.tile.message = ui.chatfrag.addAlert(message)
                     powerWarnMsg = event.tile.message
                     NetClient.findCoords(event.tile.message)
                 } else {
-                    ui.chatfrag.doFade(2f)
-                    msg!!.message = message
+                    ui.chatfrag.refreshAlert(msg!!, 2f)
+                    msg.message = message
                     msg.format()
-                    msg.buttons?.clear() // the coordinates in the line moved, the old clickable spots are gone
+                    msg.buttons?.clear() // the coordinates moved, the old clickable spots do not match any more
                     NetClient.findCoords(msg)
                 }
             }

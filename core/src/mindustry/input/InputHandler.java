@@ -22,6 +22,7 @@ import mindustry.annotations.Annotations.*;
 import mindustry.async.*;
 import mindustry.client.*;
 import mindustry.client.antigrief.*;
+import mindustry.client.fallen.UnitSchemBuilder;
 import mindustry.client.navigation.*;
 import mindustry.client.navigation.waypoints.*;
 import mindustry.client.utils.*;
@@ -332,6 +333,7 @@ public abstract class InputHandler implements InputProcessor, GestureListener{
             player.pingTime = 1f;
             player.pingText = text == null || text.isEmpty() ? null :
                 ((text.length() > maxPingTextLength ? text.substring(0, maxPingTextLength) + "..." : text));
+            if(!headless && player != Vars.player) mindustry.client.fallen.CameraViewFrag.onPing(x, y, false);
         }
     }
 
@@ -2089,6 +2091,12 @@ public abstract class InputHandler implements InputProcessor, GestureListener{
             }
         }
 
+        if(!freeze && added > 0 && UnitSchemBuilder.shouldInterceptPlans()){
+            Seq<BuildPlan> batch = new Seq<>(added);
+            for(int i = 0; i < added; i++) batch.add(temp[i]);
+            if(UnitSchemBuilder.enqueueAuto(batch)) return;
+        }
+
         for (int i = 0; i < added; i++) {
             var plan = temp[i];
             if (freeze) frozenPlans.add(plan);
@@ -2153,6 +2161,9 @@ public abstract class InputHandler implements InputProcessor, GestureListener{
     /** Remove everything from the queue in a selection. */
     protected void removeSelection(int x1, int y1, int x2, int y2, boolean flush, int maxLength, boolean freeze){
         NormalizeResult result = Placement.normalizeArea(x1, y1, x2, y2, rotation, false, maxLength);
+        boolean autoBreak = !flush && !freeze && UnitSchemBuilder.shouldInterceptBreaks();
+        Seq<BuildPlan> breakBatch = autoBreak ? new Seq<>() : null;
+        IntSet seenBreaks = autoBreak ? new IntSet() : null;
         for(int x = 0; x <= Math.abs(result.x2 - result.x); x++){
             for(int y = 0; y <= Math.abs(result.y2 - result.y); y++){
                 int wx = x1 + x * Mathf.sign(x2 - x1);
@@ -2163,10 +2174,34 @@ public abstract class InputHandler implements InputProcessor, GestureListener{
                 if(tile == null) continue;
 
                 if(!flush){
-                    tryBreakBlock(wx, wy, freeze);
+                    if(autoBreak){
+                        if(validBreak(wx, wy)){
+                            Tile root = tile.build != null ? tile.build.tile : tile;
+                            if(seenBreaks.add(root.pos())){
+                                breakBatch.add(new BuildPlan(root.x, root.y));
+                            }
+                        }
+                    }else{
+                        tryBreakBlock(wx, wy, freeze);
+                    }
                 }else if(validBreak(tile.x, tile.y) && !selectPlans.contains(r -> r.tile() != null && r.tile() == tile)){
                     if (freeze) frozenPlans.add(new BuildPlan(tile.x, tile.y));
                     else selectPlans.add(new BuildPlan(tile.x, tile.y));
+                }
+            }
+        }
+        if(breakBatch != null && !breakBatch.isEmpty()){
+            Seq<BuildPlan> forUnits = new Seq<>(breakBatch.size);
+            for(BuildPlan bp : breakBatch){
+                if(UnitSchemBuilder.isActiveProcessorAt(bp.x, bp.y)){
+                    breakBlock(bp.x, bp.y, false);
+                }else{
+                    forUnits.add(bp);
+                }
+            }
+            if(!forUnits.isEmpty() && !UnitSchemBuilder.enqueueAuto(forUnits)){
+                for(BuildPlan bp : forUnits){
+                    breakBlock(bp.x, bp.y, false);
                 }
             }
         }
@@ -2323,10 +2358,11 @@ public abstract class InputHandler implements InputProcessor, GestureListener{
     protected void updateLine(int x1, int y1, int x2, int y2){
         linePlans.clear();
         Block old = block;
-        if(block.group == BlockGroup.walls && Core.input.shift()) updateWallLine(x1, y1, x2, y2);
-        else
-            if(Core.input.keyDown(Binding.replace_bridge)){        //if(Core.input.alt()){
-                if(old == Blocks.duct){
+
+        if(block.group == BlockGroup.walls && Core.input.shift()){
+            updateWallLine(x1, y1, x2, y2);
+        }else if(Core.input.keyDown(Binding.replace_bridge)){
+            if(old == Blocks.duct){
                 block = (x1 == x2 && y1 == y2) ? Blocks.ductRouter : Blocks.ductBridge;
             }else if(old == Blocks.conveyor || old == Blocks.titaniumConveyor){
                 block = (x1 == x2 && y1 == y2) ? Blocks.router : Blocks.itemBridge;
@@ -2360,6 +2396,7 @@ public abstract class InputHandler implements InputProcessor, GestureListener{
 
             block.handlePlacementLine(linePlans);
         }
+
         block = old;
     }
 
@@ -2803,13 +2840,19 @@ public abstract class InputHandler implements InputProcessor, GestureListener{
         NormalizeResult result = Placement.normalizeArea(x1, y1, x2, y2, rotation, false, 0);
         Tmp.r1.set(result.x * tilesize, result.y * tilesize, (result.x2 - result.x) * tilesize, (result.y2 - result.y) * tilesize);
 
+        Seq<BuildPlan> autoBatch = UnitSchemBuilder.shouldInterceptPlans() ? new Seq<>() : null;
         Iterator<BlockPlan> broken = player.team().data().plans.iterator();
         while(broken.hasNext()){
             BlockPlan plan = broken.next();
             Block block = plan.block;
             if(block.bounds(plan.x, plan.y, Tmp.r2).overlaps(Tmp.r1)){
-                player.unit().addBuild(new BuildPlan(plan.x, plan.y, plan.rotation, plan.block, plan.config));
+                BuildPlan bp = new BuildPlan(plan.x, plan.y, plan.rotation, plan.block, plan.config);
+                if(autoBatch != null) autoBatch.add(bp);
+                else player.unit().addBuild(bp);
             }
+        }
+        if(autoBatch != null && !autoBatch.isEmpty() && !UnitSchemBuilder.enqueueAuto(autoBatch)){
+            for(BuildPlan bp : autoBatch) player.unit().addBuild(bp);
         }
 
         intSet.clear();
@@ -2831,6 +2874,14 @@ public abstract class InputHandler implements InputProcessor, GestureListener{
 
     public void tryBreakBlock(int x, int y, boolean freeze){
         if(validBreak(x, y)){
+            if(!freeze && UnitSchemBuilder.shouldInterceptBreaks()){
+                Tile tile = world.tile(x, y);
+                if(tile != null && tile.build != null) tile = tile.build.tile;
+                if(tile != null && !UnitSchemBuilder.isActiveProcessorAt(tile.x, tile.y)
+                    && UnitSchemBuilder.enqueueAuto(Seq.with(new BuildPlan(tile.x, tile.y)))){
+                    return;
+                }
+            }
             breakBlock(x, y, freeze);
         }
     }

@@ -19,6 +19,8 @@ import arc.struct.*;
 import arc.util.*;
 import mindustry.client.*;
 import mindustry.client.communication.*;
+import mindustry.client.fallen.*;
+import mindustry.client.fallen.schemeditor.*;
 import mindustry.client.navigation.*;
 import mindustry.client.ui.*;
 import mindustry.ctype.*;
@@ -27,6 +29,7 @@ import mindustry.gen.*;
 import mindustry.graphics.*;
 import mindustry.input.*;
 import mindustry.type.*;
+import mindustry.world.*;
 import mindustry.ui.*;
 
 import java.util.regex.*;
@@ -36,6 +39,7 @@ import static mindustry.Vars.*;
 public class SchematicsDialog extends BaseDialog{
     private static final float tagh = 42f;
     public SchematicInfoDialog info = new SchematicInfoDialog();
+    private final SchematicEditorDialog editorDialog = new SchematicEditorDialog();
     private Schematic firstSchematic;
     private String search = "";
     private TextField searchField;
@@ -471,6 +475,13 @@ public class SchematicsDialog extends BaseDialog{
                         ui.showInfoToast(Core.bundle.get("client.finisheduploading"), 2f)
                     )));
                 }).marginLeft(12f).get().setDisabled(() -> !state.isPlaying());
+                t.row();
+                t.button("@client.schematic.unitbuild", Icon.hammer, style, () -> {
+                    dialog.hide();
+                    info.hide();
+                    hide();
+                    UnitSchemBuilder.arm(s);
+                }).marginLeft(12f).get().setDisabled(() -> !state.isPlaying());
             });
         });
 
@@ -881,9 +892,25 @@ public class SchematicsDialog extends BaseDialog{
         }).size(tagh).tooltip("@schematic.addtag");
     }
 
+    /** Сброс выбранных тегов: 0 - не сбрасывать, 1 - при открытии окна, 2 - по нажатию Ctrl. */
+    private static int resetTagsMode(){
+        return Core.settings.getInt("resetschetagsmode", Core.settings.getBool("resetschetags") ? 1 : 0);
+    }
+
+    @Override
+    public void act(float delta){
+        super.act(delta);
+        // ловим здесь, а не слушателем клавиш: фокус ввода у строки поиска, а сам Ctrl в неё ничего не печатает
+        if(resetTagsMode() == 2 && selectedTags.any() && (Core.input.keyTap(KeyCode.controlLeft) || Core.input.keyTap(KeyCode.controlRight))){
+            selectedTags.clear();
+            rebuildTags.run();
+            rebuildPane.run();
+        }
+    }
+
     @Override
     public Dialog show(){
-        if(Core.settings.getBool("resetschetags")) {
+        if(resetTagsMode() == 1) {
             selectedTags.clear();
         }
         super.show();
@@ -989,7 +1016,8 @@ public class SchematicsDialog extends BaseDialog{
 
             inner.add(Core.bundle.format("schematic.info", schem.width, schem.height, schem.tiles.size)).color(Color.lightGray).row();
             inner.table(tags -> buildTags(schem, tags)).fillX().pad(6).row();
-            inner.add(new SchematicImage(schem)).maxSize(800f).row();
+            SchematicConfigOverlay configs = new SchematicConfigOverlay(schem);
+            inner.stack(new SchematicImage(schem), configs).maxSize(800f).row();
 
             ItemSeq arr = schem.requirements();
             inner.table(r -> {
@@ -1007,6 +1035,25 @@ public class SchematicsDialog extends BaseDialog{
                     }
                 }
             }).pad(6).row();
+
+            // Список блоков схемы: иконка и количество, по убыванию количества
+            ObjectIntMap<Block> blockCounts = new ObjectIntMap<>();
+            for(Schematic.Stile tile : schem.tiles) blockCounts.increment(tile.block);
+            Seq<Block> blocks = new Seq<>();
+            for(var e : blockCounts) blocks.add(e.key);
+            blocks.sort(b -> -blockCounts.get(b));
+            inner.table(r -> {
+                int i = 0;
+                for(Block b : blocks){
+                    r.image(b.uiIcon).left().size(iconMed).tooltip(b.localizedName);
+                    r.add("[lightgray]" + blockCounts.get(b)).padLeft(2).left().padRight(4);
+
+                    if(++i % 6 == 0){
+                        r.row();
+                    }
+                }
+            }).pad(6).row();
+
             float cons = schem.powerConsumption() * 60, prod = schem.powerProduction() * 60;
             if(!Mathf.zero(cons) || !Mathf.zero(prod)){
                 inner.table(t -> {
@@ -1039,6 +1086,11 @@ public class SchematicsDialog extends BaseDialog{
             buttons.button("@back", Icon.left, this::hide);
             buttons.button("@editor.export", Icon.upload, () -> showExport(schem));
             buttons.button("@edit", Icon.edit, () -> showEdit(schem));
+            buttons.button("@client.schematic.editor", Icon.edit, () -> editorDialog.show(schem));
+            if(!configs.isEmpty()){
+                buttons.button(Iconc.zoom + " " + Iconc.blockMicroProcessor + Iconc.blockMessage, Styles.togglet, () -> SchematicConfigOverlay.shown = !SchematicConfigOverlay.shown)
+                    .checked(b -> SchematicConfigOverlay.shown).size(Core.graphics.isPortrait() ? 100f : 130f, 64f);
+            }
 
             show();
         }

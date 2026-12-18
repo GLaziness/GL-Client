@@ -17,6 +17,7 @@ import arc.struct.*;
 import arc.util.*;
 import mindustry.*;
 import mindustry.client.*;
+import mindustry.client.fallen.mapgen.*;
 import mindustry.content.*;
 import mindustry.core.GameState.*;
 import mindustry.game.*;
@@ -44,6 +45,7 @@ public class MapEditorDialog extends Dialog implements Disposable{
     private MapResizeDialog resizeDialog;
     private MapGenerateDialog generateDialog;
     private SectorGenerateDialog sectorGenDialog;
+    private TerrainGenDialog terrainGenDialog;
     private MapPlayDialog playtestDialog;
     private ScrollPane pane;
     private BaseDialog menu;
@@ -65,6 +67,7 @@ public class MapEditorDialog extends Dialog implements Disposable{
         infoDialog = new MapInfoDialog();
         generateDialog = new MapGenerateDialog(true);
         sectorGenDialog = new SectorGenerateDialog();
+        terrainGenDialog = new TerrainGenDialog();
         playtestDialog = new MapPlayDialog();
 
         menu = new BaseDialog("@menu");
@@ -183,10 +186,27 @@ public class MapEditorDialog extends Dialog implements Disposable{
             menu.cont.row();
         }
 
+        menu.cont.table(t -> {
+            t.defaults().size(swidth, 60f).padRight(5).padLeft(5);
+
+            t.button("@fdgen.title", Icon.terrain, () -> {
+                menu.hide();
+                terrainGenDialog.show();
+            });
+
+            //передвижное окно поверх редактора (и в "Редактировать в игре")
+            t.button("@fdgen.ores.title", Icon.pick, () -> {
+                menu.hide();
+                ui.oreGenFrag.setOpen(true);
+            });
+        }).padTop(!steam ? -3 : 1);
+
+        menu.cont.row();
+
         menu.cont.button("@editor.sectorgenerate", Icon.terrain, () -> {
             menu.hide();
             sectorGenDialog.show();
-        }).padTop(!steam ? -3 : 1).size(swidth * 2f + 10, 60f);
+        }).padTop(1).size(swidth * 2f + 10, 60f);
 
         menu.cont.row();
 

@@ -380,6 +380,8 @@ abstract class BuildingComp implements Posc, Teamc, Healthc, Buildingc, Timerc, 
 
     /** Configure with the current, local player. */
     public void configure(Object value){
+        //the pocket schematic editor routes its virtual building's config into the schematic instead of the world/network
+        if(!headless && mindustry.client.fallen.schemeditor.SchematicEditor.interceptConfig(self(), value)) return;
         //save last used config
         block.lastConfig = value;
         Call.tileConfig(player, self(), value);

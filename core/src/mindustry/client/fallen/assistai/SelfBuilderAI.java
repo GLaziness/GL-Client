@@ -25,7 +25,15 @@ import mindustry.world.meta.BlockGroup;
 import static mindustry.Vars.*;
 
 public class SelfBuilderAI extends AIController{
-    public static float buildRadius = 1500f, retreatDst = 110f, retreatDelay = Time.toSeconds * 2f, defaultRebuildPeriod = 60f * 2f;
+    public static float retreatDst = 110f, retreatDelay = Time.toSeconds * 2f;
+
+    /**
+     * Радиус (в мировых координатах, 1 тайл = 8) поиска игрока для помощи, повреждённых блоков
+     * для лечения и т.д. Ванильный дефолт был 1500 (~187 тайлов) - на больших картах юнит просто
+     * не замечал игроков/поломки на другом конце карты. Дефолт поднят, но всё равно ограничен -
+     * см. слайдер в настройках, если нужно больше (или сильно меньше для экономии CPU).
+     */
+    public static float buildRadius = Core.settings.getFloat("poly-build-radius", 8000f);
 
     // --- НАСТРОЙКИ ---
     public static boolean checkEnemyTurrets = Core.settings.getBool("poly-check-turrets", true);
@@ -39,13 +47,15 @@ public class SelfBuilderAI extends AIController{
     /** GL: AFK mode, the unit goes mining after helping nobody for {@link #afkMineDelay} seconds. */
     public static boolean afkMine = Core.settings.getBool("poly-afk-mine", false);
     public static int afkMineDelay = Core.settings.getInt("poly-afk-delay", 5);
+    public static boolean avoidEnemyUnits = Core.settings.getBool("poly-avoid-enemy-units", true);
+    public static float enemyUnitAvoidRange = Core.settings.getFloat("poly-avoid-enemy-range", 300f);
 
     public @Nullable Unit assistFollowing;
     public @Nullable Unit following;
     public @Nullable Teamc enemy;
     public @Nullable BlockPlan lastPlan;
 
-    public float fleeRange = 370f, rebuildPeriod = defaultRebuildPeriod;
+    public float fleeRange = 370f;
     public boolean alwaysFlee;
     public boolean onlyAssist;
 
@@ -124,12 +134,6 @@ public class SelfBuilderAI extends AIController{
 
     public SelfBuilderAI(){}
 
-    @Override
-    public void init(){
-        if(rebuildPeriod == defaultRebuildPeriod && unit.team.rules().buildAi){
-            rebuildPeriod = 10f;
-        }
-    }
 
     @Override
     public void updateMovement(){
@@ -155,7 +159,8 @@ public class SelfBuilderAI extends AIController{
         // Проверяем валидность assistFollowing
         if(assistFollowing != null){
             Player p = assistFollowing.getPlayer();
-            if(p == null || !PolyFilter.canAssist(p)){
+            BuildPlan fPlan = assistFollowing.buildPlan();
+            if(p == null || (fPlan != null && !PolyFilter.canAssist(p, fPlan.breaking)) || (fPlan == null && !PolyFilter.canAssist(p, false))){
                 assistFollowing = null;
             }else if(assistFollowing.activelyBuilding() && !own){
                 following = assistFollowing;
@@ -185,13 +190,13 @@ public class SelfBuilderAI extends AIController{
 
             // ИСПРАВЛЕНИЕ: Проверяем, что тот, за кем мы следуем — разрешенный игрок!
             Player p = following.getPlayer();
-            if(!following.isValid() || !following.activelyBuilding() || p == null || !PolyFilter.canAssist(p)){
+            BuildPlan fPlan = following.buildPlan();
+            if(!following.isValid() || !following.activelyBuilding() || p == null || fPlan == null || !PolyFilter.canAssist(p, fPlan.breaking)) {
                 following = null;
                 clearAiPlans();
                 return;
             }
 
-            BuildPlan fPlan = following.buildPlan();
             if(fPlan != null && isPlanSafeAndAffordable(fPlan)){
                 if(unit.buildPlan() != fPlan){
                     clearAiPlans();
@@ -287,10 +292,11 @@ public class SelfBuilderAI extends AIController{
                     // ИСПРАВЛЕНИЕ: помогаем ТОЛЬКО живым игрокам, прошедшим фильтр
                     if(u.canBuild() && u != unit && u.activelyBuilding() && u.isPlayer()){
                         Player player = u.getPlayer();
-                        if(player == null || !PolyFilter.canAssist(player)) return;
-
                         BuildPlan plan = u.buildPlan();
-                        if(plan == null || !isPlanSafeAndAffordable(plan)) return;
+                        if(player == null || plan == null) return;
+
+                        if(!PolyFilter.canAssist(player, plan.breaking)) return;
+                        if(!isPlanSafeAndAffordable(plan)) return;
 
                         Building build = world.build(plan.x, plan.y);
                         if(build instanceof ConstructBuild cons){
@@ -309,7 +315,8 @@ public class SelfBuilderAI extends AIController{
                     Player closest = null;
                     for(var player : Groups.player){
                         if(!player.dead() && player.isBuilder() && player.team() == unit.team){
-                            if(!PolyFilter.canAssist(player)) continue;
+                            BuildPlan pPlan = player.unit() != null ? player.unit().buildPlan() : null;
+                            if(!PolyFilter.canAssist(player, pPlan != null && pPlan.breaking)) continue;
 
                             float dst = player.dst2(unit);
                             if(dst < minDst){
@@ -351,6 +358,7 @@ public class SelfBuilderAI extends AIController{
                     if(checkEnemyTurrets && (doomedSpot || isInEnemyTurretRange(bp.x * tilesize, bp.y * tilesize))) continue;
                     if(checkResources && !hasResources(bp.block)) continue;
                     if(alwaysFlee && nearEnemy(bp.x, bp.y)) continue;
+                    if(avoidEnemyUnits && nearEnemyWorld(bp.x * tilesize, bp.y * tilesize)) continue;
 
                     if(hold && !unit.within(bp.x * tilesize, bp.y * tilesize, unit.type.buildRange)) continue;
 
@@ -409,7 +417,7 @@ public class SelfBuilderAI extends AIController{
                             damaged = b;
                         }
                     }
-                    healTarget = damaged != null && damaged.within(unit, buildRadius) && !isInEnemyTurretRange(damaged.x, damaged.y) ? damaged : null;
+                    healTarget = damaged != null && damaged.within(unit, buildRadius) && !isInEnemyTurretRange(damaged.x, damaged.y) && !(avoidEnemyUnits && nearEnemyWorld(damaged.x, damaged.y)) ? damaged : null;
                 }
                 if(healTarget != null){
                     if(safeMoveTo(healTarget, healRange() * 0.7f, 100f)){
@@ -504,8 +512,10 @@ public class SelfBuilderAI extends AIController{
         }
 
         for(Player p : Groups.player){
-            if(p.unit() == unit || p.team() != unit.team || p.dead() || !PolyFilter.canAssist(p)) continue;
+            if(p.unit() == unit || p.team() != unit.team || p.dead()) continue;
             Unit u = p.unit();
+            BuildPlan up = u.buildPlan();
+            if(up == null || !PolyFilter.canAssist(p, up.breaking)) continue;
             if(u.activelyBuilding() && u.within(unit, buildRadius) && isPlanSafeAndAffordable(u.buildPlan())) return true;
         }
         return false;
@@ -518,6 +528,10 @@ public class SelfBuilderAI extends AIController{
         float wx = plan.x * tilesize, wy = plan.y * tilesize;
 
         if(checkEnemyTurrets && unsafeBuildSpot(wx, wy)){
+            return false;
+        }
+
+        if(avoidEnemyUnits && nearEnemyWorld(wx, wy)){
             return false;
         }
 
@@ -836,6 +850,15 @@ public class SelfBuilderAI extends AIController{
 
     protected boolean nearEnemy(int x, int y){
         return Units.nearEnemy(unit.team, x * tilesize - fleeRange/2f, y * tilesize - fleeRange/2f, fleeRange, fleeRange);
+    }
+
+    /**
+     * Проверка на врагов в мировых координатах для настройки {@link #avoidEnemyUnits}.
+     * Использует отдельный радиус {@link #enemyUnitAvoidRange}, не связанный с радиусом
+     * отступления {@link #fleeRange} (который управляет только поведением "нет плана - бежать к ядру").
+     */
+    protected boolean nearEnemyWorld(float wx, float wy){
+        return Units.nearEnemy(unit.team, wx - enemyUnitAvoidRange/2f, wy - enemyUnitAvoidRange/2f, enemyUnitAvoidRange, enemyUnitAvoidRange);
     }
 
     @Override

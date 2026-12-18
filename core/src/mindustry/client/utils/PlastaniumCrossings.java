@@ -44,6 +44,9 @@ public class PlastaniumCrossings{
     private static final Interval linkTimer = new Interval();
     /** Power nodes under the line being drawn that were (or could not be) moved to the side. */
     private static final IntSet movedNodes = new IntSet(), failedNodes = new IntSet();
+    /** Bridges placed by other tools (the auto drill placer): position -> the bridge it must link to. */
+    private static final IntIntMap managedLinks = new IntIntMap();
+    private static final IntFloatMap managedSince = new IntFloatMap();
 
     private static class NodeLinks{
         int pos;
@@ -58,6 +61,8 @@ public class PlastaniumCrossings{
             pendingSince.clear();
             noAutoLink.clear();
             pendingLinks.clear();
+            managedLinks.clear();
+            managedSince.clear();
         });
     }
 
@@ -528,13 +533,28 @@ public class PlastaniumCrossings{
         pendingSince.put(later, Time.time);
     }
 
+    /**
+     * A bridge placed by another tool (FD's auto drill placer): no vanilla auto link to it, and once it is built
+     * it is linked to {@code next} if its plan config did not do that (-1: the end of the chain).
+     */
+    public static void manageBridge(int pos, int next){
+        noAutoLink.add(pos);
+        if(next != -1){
+            managedLinks.put(pos, next);
+            managedSince.put(pos, Time.time);
+        }
+    }
+
     /** Called when a bridge is placed: true if it must keep only the link from its plan. */
     public static boolean skipAutoLink(Tile tile){
         return noAutoLink.remove(tile.pos());
     }
 
     private static void updatePending(){
-        if(!pendingLinks.isEmpty() && state.isGame() && linkTimer.get(30f)) updateLinks();
+        if((!pendingLinks.isEmpty() || managedLinks.size > 0) && state.isGame() && linkTimer.get(30f)){
+            updateLinks();
+            updateManaged();
+        }
         if(pending.isEmpty() || !state.isGame() || player.unit() == null) return;
 
         for(int i = pending.size - 1; i >= 0; i--){
@@ -549,6 +569,24 @@ public class PlastaniumCrossings{
                 pending.remove(i);
                 pendingSince.remove(plan, 0f);
             }
+        }
+    }
+
+    private static void updateManaged(){
+        IntSeq done = new IntSeq();
+        for(var e : managedLinks.entries()){
+            if(Time.time - managedSince.get(e.key, Time.time) > pendingTimeout){
+                done.add(e.key);
+                continue;
+            }
+            Building build = world.build(e.key);
+            if(!(build instanceof ItemBridge.ItemBridgeBuild bridge) || build.team != player.team()) continue;
+            if(bridge.link != e.value) ClientVars.configs.add(new ConfigRequest(build, e.value));
+            done.add(e.key);
+        }
+        for(int i = 0; i < done.size; i++){
+            managedLinks.remove(done.get(i), 0);
+            managedSince.remove(done.get(i), 0f);
         }
     }
 

@@ -299,6 +299,7 @@ public class Conveyor extends Block implements Autotiler{
         public boolean pass(Item item){
             if(item != null && next != null && next.team == team && next.acceptItem(this, item)){
                 next.handleItem(this, item);
+                mindustry.client.fallen.ThroughputTracker.count(this);
                 return true;
             }
             return false;

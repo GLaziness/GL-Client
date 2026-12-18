@@ -13,6 +13,7 @@ import mindustry.client.ClientVars.*
 import mindustry.client.antigrief.*
 import mindustry.client.claj.*
 import mindustry.client.crypto.*
+import mindustry.client.fallen.*
 import mindustry.client.navigation.*
 import mindustry.client.navigation.Navigation.getAllyTree
 import mindustry.client.navigation.Navigation.getTree
@@ -79,6 +80,12 @@ object Client {
             } catch (e: Exception) {
                 Log.err(e)
             }
+        }
+
+        try {
+            UnitCommandQueue.update() // Юнит-команды: своя очередь и свой лимит пакетов, ratelimitRemaining не трогает
+        } catch (e: Exception) {
+            Log.err(e)
         }
 
         // GL: only the local editor; a server turning rules.editor on must not make the client save its map to disk

@@ -33,6 +33,48 @@ import static mindustry.world.blocks.logic.LogicDisplay.*;
 
 public class LStatements{
 
+    /** FD: кнопка-карандаш со вкладками выбора значения (как в sensor). tabs строит таблицы вкладок, получая колбэк выбора. */
+    static void pickerButton(Table table, Drawable[] icons, int[] selected, Func<Cons<String>, Table[]> tabs, Cons<String> pick){
+        table.button(b -> {
+            b.image(Icon.pencilSmall);
+            b.clicked(() -> LStatement.showSelectTable(b, (t, hide) -> {
+                Table[] tables = tabs.get(s -> {
+                    pick.get(s);
+                    hide.run();
+                });
+                Stack stack = new Stack(tables[selected[0]]);
+                ButtonGroup<Button> group = new ButtonGroup<>();
+
+                for(int i = 0; i < tables.length; i++){
+                    int fi = i;
+                    t.button(icons[i], Styles.squareTogglei, () -> {
+                        selected[0] = fi;
+                        stack.clearChildren();
+                        stack.addChild(tables[fi]);
+                        t.parent.parent.pack();
+                        t.parent.parent.invalidateHierarchy();
+                    }).height(50f).growX().checked(selected[0] == fi).group(group);
+                }
+                t.row();
+                t.add(stack).colspan(tables.length).width(240f).left();
+            }));
+        }, Styles.logict, () -> {}).size(40f).padLeft(-1).color(table.color);
+    }
+
+    /** FD: сетка иконок контента (6 в ряд) в прокрутке. */
+    static Table contentGrid(Seq<? extends UnlockableContent> list, Cons<String> pick){
+        Table grid = new Table(i -> {
+            i.left();
+            int c = 0;
+            for(UnlockableContent item : list){
+                if(!item.unlockedNow() || item.isHidden()) continue;
+                i.button(new TextureRegionDrawable(item.uiIcon), Styles.flati, iconSmall, () -> pick.get("@" + item.name)).size(40f);
+                if(++c % 6 == 0) i.row();
+            }
+        });
+        return new Table(w -> w.pane(Styles.noBarPane, grid).scrollX(false).maxHeight(400f).left());
+    }
+
     //TODO broken
     //@RegisterStatement("#")
     public static class CommentStatement extends LStatement{
@@ -417,6 +459,8 @@ public class LStatements{
         public LAccess type = LAccess.enabled;
         public String target = "block1", p1 = "0", p2 = "0", p3 = "0", p4 = "0";
 
+        private transient int[] selected = {0};
+
         @Override
         public void build(Table table){
             rebuild(table);
@@ -439,12 +483,32 @@ public class LStatements{
 
             table.add(bundle("of")).self(this::param);
 
-            field(table, target, v -> target = v);
+            TextField tf = field(table, target, v -> target = v).get();
+
+            pickerButton(table, new Drawable[]{Icon.tree}, new int[]{0},
+                pick -> new Table[]{contentGrid(Vars.content.blocks(), pick)},
+                s -> {
+                    tf.setText(s);
+                    target = s;
+                });
 
             //Q: why don't you just use arrays for this?
             //A: arrays aren't as easy to serialize so the code generator doesn't handle them
             for(int i = 0; i < type.params.length; i++){
-                fields(table, type.params[i], type.params.length > 1 && LCanvas.isCompact(), i == 0 ? p1 : i == 1 ? p2 : i == 2 ? p3 : p4, i == 0 ? v -> p1 = v : i == 1 ? v -> p2 = v : i == 2 ? v -> p3 = v : v -> p4 = v);
+                TextField f = fields(table, type.params[i], type.params.length > 1 && LCanvas.isCompact(), i == 0 ? p1 : i == 1 ? p2 : i == 2 ? p3 : p4, i == 0 ? v -> p1 = v : i == 1 ? v -> p2 = v : i == 2 ? v -> p3 = v : v -> p4 = v).get();
+
+                //FD: выбор значения для config
+                if(i == 0 && type == LAccess.config){
+                    pickerButton(table, new Drawable[]{Icon.box, Icon.liquid, Icon.units, Icon.tree}, selected, pick -> new Table[]{
+                        contentGrid(Vars.content.items(), pick),
+                        contentGrid(Vars.content.liquids(), pick),
+                        contentGrid(Vars.content.units(), pick),
+                        contentGrid(Vars.content.blocks(), pick)
+                    }, s -> {
+                        f.setText(s);
+                        p1 = s;
+                    });
+                }
             }
         }
 
@@ -631,7 +695,14 @@ public class LStatements{
 
             table.add(bundle("in")).padLeft(6f).padRight(6f).self(this::param);
 
-            field(table, from, str -> from = str);
+            TextField ffield = field(table, from, str -> from = str).get();
+
+            pickerButton(table, new Drawable[]{Icon.tree}, new int[]{0},
+                pick -> new Table[]{contentGrid(Vars.content.blocks(), pick)},
+                s -> {
+                    ffield.setText(s);
+                    from = s;
+                });
         }
 
         private void stype(String text){
@@ -655,13 +726,40 @@ public class LStatements{
         public String to = "result";
         public String from = "0";
 
+        private transient int[] selected = {0};
+
         @Override
         public void build(Table table){
             field(table, to, str -> to = str);
 
             table.add(" = ");
 
-            field(table, from, str -> from = str);
+            TextField ffield = field(table, from, str -> from = str).get();
+
+            pickerButton(table, new Drawable[]{Icon.list, Icon.units, Icon.box, Icon.liquid, Icon.tree}, selected, pick -> {
+                //стандартные переменные
+                Table vars = new Table(i -> {
+                    boolean currentPrivileged = ui.logic.isShown() && ui.logic.privileged;
+                    Seq<String> names = Seq.with("@unit", "@counter");
+                    for(var entry : logicVars.getEntries()){
+                        if(entry.name.startsWith("section") || (entry.privileged && !currentPrivileged) || names.contains(entry.name)) continue;
+                        names.add(entry.name);
+                    }
+                    for(String name : names){
+                        i.button(name, Styles.flatt, () -> pick.get(name)).size(240f, 40f).row();
+                    }
+                });
+                return new Table[]{
+                    new Table(w -> w.pane(Styles.noBarPane, vars).scrollX(false).maxHeight(400f)),
+                    contentGrid(Vars.content.units(), pick),
+                    contentGrid(Vars.content.items(), pick),
+                    contentGrid(Vars.content.liquids(), pick),
+                    contentGrid(Vars.content.blocks(), pick)
+                };
+            }, s -> {
+                ffield.setText(s);
+                from = s;
+            });
         }
 
         @Override

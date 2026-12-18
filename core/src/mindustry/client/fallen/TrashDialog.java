@@ -79,6 +79,8 @@ public class TrashDialog extends BaseDialog {
                 Core.settings.put("circleassist", b);
                 if(Navigation.currentlyFollowing instanceof AssistPath path) path.setCircling(b);
             });
+            check(t, "@client.setting.assistskipcombat.name", Core.settings.getBool("assistskipcombat", true), b -> Core.settings.put("assistskipcombat", b));
+            check(t, "@client.setting.assistavoidturrets.name", Core.settings.getBool("assistavoidturrets", true), b -> Core.settings.put("assistavoidturrets", b));
 
             t.add("@client.fdtrash.circleassistshape").color(Color.lightGray).left().padTop(8f).row();
             t.table(shapes -> {

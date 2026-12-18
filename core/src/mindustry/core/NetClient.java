@@ -370,6 +370,8 @@ public class NetClient implements ApplicationListener{
                 }
 
                 output = ui.chatfrag.addMessage(message, playersender.coloredName(), background, prefix, unformatted);
+                var pinged = findCoords(Strings.stripColors(InvisibleCharCoder.INSTANCE.strip(unformatted != null ? unformatted : message)));
+                if(pinged.any() && playersender != player) mindustry.client.fallen.CameraViewFrag.onPing(pinged.peek().pos.x, pinged.peek().pos.y, true);
                 findPlayerName(output, playersender);
                 if(playersender != player) mindustry.client.fallen.ChatTranslator.translateIncoming(output); // FD's addition
             } else {
@@ -380,7 +382,7 @@ public class NetClient implements ApplicationListener{
             }
 
             findCoords(output);
-            findLinks(output, playersender == null ? 0 : Math.min(Strings.stripColors(output.formattedMessage).indexOf(playersender.plainName()), 0) + playersender.plainName().length());
+            findLinks(output, senderEnd(output, playersender));
 
             Sounds.uiChat.play();
         }
@@ -487,9 +489,41 @@ public class NetClient implements ApplicationListener{
         return msg;
     }
 
+    /**
+     * Регион ника отправителя в отрисованном сообщении; координаты - stripColors(formattedMessage), как ожидает
+     * ChatMessage.addButton. Null, если ник в сообщении не найти.
+     * Статус и уровень сервер держит прямо в player.name ([gray]<AFK>[] [#AAAAAA]<[][#8A6BFF]32[][]> nick) и
+     * обновляет их отдельным пакетом переименования, поэтому к моменту сообщения name уже может не совпадать с
+     * ником в нём (игрок вышел из AFK, получил уровень). Точный поиск по plainName тогда ничего не находит,
+     * кнопка не создаётся и ник остаётся некликабельным - поэтому есть запасной поиск по нику без тегов.
+     */
+    public static @Nullable int[] senderRegion(String plain, @Nullable String nick){
+        if(nick == null || nick.isEmpty()) return null;
+        int i = plain.indexOf(nick);
+        if(i >= 0) return new int[]{i, i + nick.length()};
+
+        String clean = PlayerBlockListFragment.cleanName(nick);
+        if(clean.isEmpty() || clean.equals(nick)) return null;
+        int c = plain.indexOf(clean);
+        // только в шапке сообщения, иначе запасной поиск схватит упоминание ника в самом тексте
+        int header = plain.indexOf(':');
+        return c >= 0 && (header < 0 || c + clean.length() <= header) ? new int[]{c, c + clean.length()} : null;
+    }
+
     public static ChatFragment.ChatMessage findPlayerName(ChatFragment.ChatMessage msg, Player playerSender){
-        msg.addButton(playerSender.plainName(), () -> Spectate.INSTANCE.spectate(playerSender)); // FINISHME: Maybe we should only check for this in the first few characters of the message?
+        int[] region = senderRegion(Strings.stripColors(msg.formattedMessage), playerSender.plainName());
+        if(region != null) msg.addButton(region[0], region[1], () -> Spectate.INSTANCE.spectate(playerSender));
         return msg;
+    }
+
+    /** Конец ника отправителя: от него ищем ссылки, чтобы ник не становился кликом по URL. */
+    private static int senderEnd(ChatFragment.ChatMessage msg, @Nullable Player sender){
+        if(sender == null) return 0;
+        String plain = Strings.stripColors(msg.formattedMessage);
+        int[] region = senderRegion(plain, sender.plainName());
+        if(region != null) return region[1];
+        int header = plain.indexOf(':');
+        return Math.max(header, 0);
     }
 
     public static String processCoords(String message, boolean setLastPos){

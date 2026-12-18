@@ -6,7 +6,6 @@ import arc.struct.*
 import arc.util.*
 import mindustry.Vars.*
 import mindustry.client.ClientVars.*
-import mindustry.client.navigation.*
 import mindustry.content.*
 import mindustry.entities.bullet.*
 import mindustry.gen.*
@@ -14,6 +13,7 @@ import mindustry.graphics.*
 import mindustry.type.*
 import mindustry.world.blocks.defense.turrets.*
 import mindustry.world.blocks.power.NuclearReactor.*
+import mindustry.world.blocks.power.PowerGenerator
 import mindustry.world.blocks.production.*
 import mindustry.world.blocks.production.Drill.*
 import mindustry.world.blocks.production.GenericCrafter.*
@@ -43,6 +43,7 @@ class AutoTransfer {
         var targetProduction = false
         var targetUnitFactories = false
         var targetReconstructors = false
+        var targetGenerators = false
 
         fun init() {
             // Main settings
@@ -61,6 +62,7 @@ class AutoTransfer {
             targetProduction = Core.settings.getBool("autotransfer-t-prod", false)
             targetUnitFactories = Core.settings.getBool("autotransfer-t-units", false)
             targetReconstructors = Core.settings.getBool("autotransfer-t-recons", false)
+            targetGenerators = Core.settings.getBool("autotransfer-t-gens", false)
         }
     }
 
@@ -73,6 +75,9 @@ class AutoTransfer {
     val dpsCounts = FloatArray(content.items().size)
     var core: Building? = null
     var justTransferred = false
+
+    /** Сервер молча отбрасывает сдачи чаще кулдауна, поэтому цикл (одна сдача) не короче него. */
+    private val cyclePeriod get() = max(delay, state.rules.itemDepositCooldown * 60f + 6f)
 
     fun draw() {
         if (!debug || player.unit().item() == null) return
@@ -89,8 +94,9 @@ class AutoTransfer {
         if (player.dead()) return
         //player.unit()?.item() ?: return
         timer += Time.delta
-        if (timer < delay) return
-        timer -= delay
+        val period = cyclePeriod
+        if (timer < period) return
+        timer -= period
         counts.fill(0) // reset needed item counters
         ammoCounts.fill(0)
         dpsCounts.fill(0f)
@@ -102,18 +108,16 @@ class AutoTransfer {
     /** Transfers items from core/containers into buildings */
     private fun transfer() {
         core = if (fromCores) player.closestCore() else null
-        if (Navigation.currentlyFollowing is MinePath) { // Only allow autotransfer + minepath when within mineTransferRange
-            if (core != null && (Navigation.currentlyFollowing as MinePath).tile?.within(core, mineTransferRange - tilesize * 10) != true) return
-        } // Ngl this looks spaghetti
 
         val buildTree = player.team().data().buildingTree ?: return
         var held = player.unit().stack.amount
+        var deposited = false
 
         buildTree.intersect(player.x - itemTransferRange, player.y - itemTransferRange, itemTransferRange * 2, itemTransferRange * 2, builds.clear()) // grab all buildings in range
 
         if (fromContainers && (core == null || !player.within(core, itemTransferRange))) core = containers.selectFrom(builds) { it.block is StorageBlock && (item == null || it.items.has(item)) }.min { it -> it.dst(player) }
 
-        val anyFilterSelected = targetTurrets || targetProduction || targetUnitFactories || targetReconstructors
+        val anyFilterSelected = targetTurrets || targetProduction || targetUnitFactories || targetReconstructors || targetGenerators
         //builds.retainAll { it.block.findConsumer<Consume?> { it is ConsumeItems || it is ConsumeItemFilter || it is ConsumeItemDynamic } != null && it !is NuclearReactorBuild && player.within(it, itemTransferRange) }
 
         builds.retainAll { build ->
@@ -131,16 +135,21 @@ class AutoTransfer {
             return@retainAll (targetTurrets && build.block is Turret) ||
                     (targetProduction && build.block is GenericCrafter) ||
                     (targetUnitFactories && build.block is UnitFactory) ||
-                    (targetReconstructors && build.block is Reconstructor)
+                    (targetReconstructors && build.block is Reconstructor) ||
+                    (targetGenerators && build.block is PowerGenerator)
         }
 
             .sort { b -> -b.acceptStack(player.unit().item(), player.unit().stack.amount, player.unit()).toFloat() }
             .forEach {
-                if (ratelimitRemaining <= 1) return@forEach
+                // За цикл только одна сдача: блок, принимающий больше всех (список отсортирован)
+                if (!deposited && ratelimitRemaining > 1) {
+                    val remaining = depositIntoBuilding(it, held)
+                    deposited = remaining != held
+                    held = remaining
+                }
 
-                held = depositIntoBuilding(it, held)
-
-                val minItems = if (core is CoreBlock.CoreBuild) minCoreItems else 1 // FINISHME: Is this else 1 right? It seems odd...
+                // At least 1: minItems 0 skips the core check (meant for drain) and we'd keep requesting items the core doesn't have
+                val minItems = if (core is CoreBlock.CoreBuild) max(minCoreItems, 1) else 1 // FINISHME: Is this else 1 right? It seems odd...
                 if (core != null) { // Automatically take needed item from core
                     processTransferTarget(it, minItems)
                 }
@@ -150,30 +159,39 @@ class AutoTransfer {
             if (counts[i] > counts[maxID]) maxID = i
         }
 
-        var maxAmmoID = 0
+        var maxAmmoID = -1 // Лучший по DPS из патронов, которых нужно достаточно для переноса
         // FINISHME: This should prob be `(ammoCount+count)/2F > counts[maxID]` or something
         val doAmmo = ammoCounts.any { (it + 1) / 2F > counts[maxID] } // If ammo requirements are over half as much as other requirements, we prioritize ammo
         if (doAmmo) { // FINISHME: We should also prioritize ammo when turrets are empty probably?
-            for (i in 1 until counts.size) {
-                if (dpsCounts[i] > dpsCounts[maxAmmoID]) maxAmmoID = i
+            for (i in counts.indices) {
+                if (ammoCounts[i] >= minTransferTotal && (maxAmmoID == -1 || dpsCounts[i] > dpsCounts[maxAmmoID])) maxAmmoID = i
             }
         }
 
-        item =
-            if (doAmmo && ammoCounts[maxAmmoID] >= minTransferTotal) content.item(maxAmmoID)
-            else if (counts[maxID] >= minTransferTotal) content.item(maxID)
-            else null
+        val needed = if (maxAmmoID != -1) ammoCounts[maxAmmoID] else counts[maxID]
+        item = if (needed >= minTransferTotal) content.item(if (maxAmmoID != -1) maxAmmoID else maxID) else null
 
-        Time.run(delay/2F) {
-            if (player.unit() == null) return@run // FINISHME: Should we reset the delay?
-            if (item != null && core != null && player.within(core, itemTransferRange) && ratelimitRemaining > 1) {
-                if (held > 0 && item != player.unit().stack.item && (!net.server() || player.unit().stack.amount > 0)) Call.transferInventory(player, core)
-                else if (held == 0 || item != player.unit().stack.item || counts[maxID] > held) Call.requestItem(player, core, item, Int.MAX_VALUE)
-                item = null
-                justTransferred = true
-            } else {
-                timer = delay
+        Time.run(cyclePeriod / 2F) {
+            if (player.dead()) return@run
+            val source = core
+            val target = item
+            if (target == null || source == null || !player.within(source, itemTransferRange) || ratelimitRemaining <= 1) return@run
+
+            val unit = player.unit()
+            if (held > 0 && target != unit.stack.item && (!net.server() || unit.stack.amount > 0)) { // В руках другой ресурс
+                if (!deposited) { // Иначе это вторая сдача за цикл, руки освободим в следующем
+                    // Хранилище полно этим ресурсом: выбрасываем, иначе руки останутся заняты навсегда
+                    if (source.acceptStack(unit.stack.item, held, unit) > 0) Call.transferInventory(player, source)
+                    else Call.dropItem(0f)
+                }
+            } else if (held == 0 || needed > held) {
+                // minCoreItems - настоящий запас: забираем только то, что сверх него
+                val reserve = if (source is CoreBlock.CoreBuild) minCoreItems else 0
+                val amount = min(source.items[target] - reserve, unit.itemCapacity() - held)
+                if (amount > 0) Call.requestItem(player, source, target, amount)
             }
+            item = null
+            justTransferred = true
         }
     }
 

@@ -437,6 +437,7 @@ public class ItemBridge extends Block{
         @Override
         public void handleItem(Building source, Item item){
             super.handleItem(source, item);
+            mindustry.client.fallen.ThroughputTracker.count(this);
 
             // Обновляем таймер, когда предмет ВХОДИТ в мост (продлеваем визуал, чтобы не моргал при быстрой передаче)
             if(drawItems){

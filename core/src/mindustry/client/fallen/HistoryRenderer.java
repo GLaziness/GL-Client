@@ -62,7 +62,7 @@ public class HistoryRenderer {
         brokenFade = Mathf.lerpDelta(brokenFade, 1f, 0.1f);
 
         String filterName = PlayerBlockListFragment.name_for_plans;
-        String cleanFilter = filterName != null ? Strings.stripColors(filterName) : null;
+        String cleanFilter = filterName != null ? PlayerBlockListFragment.cleanName(filterName) : null;
 
         if (showBlocks || cleanFilter != null) {
             drawBlocks(cleanFilter);
@@ -81,7 +81,7 @@ public class HistoryRenderer {
             if (plan.lastacs == null) continue;
 
             if (filter != null) {
-                if (!Strings.stripColors(plan.lastacs).toLowerCase().contains(filter.toLowerCase())) continue;
+                if (!PlayerBlockListFragment.cleanName(plan.lastacs).toLowerCase().contains(filter.toLowerCase())) continue;
             } else if (!showBlocks) continue;
 
             Block b = content.block(plan.block);
@@ -108,7 +108,7 @@ public class HistoryRenderer {
         for (ActionsHistory.BlockConfigPlayerPlan plan : ActionsHistory.blockconfplayersplans) {
             if (plan.lastacs == null) continue;
 
-            String cleanPlanName = Strings.stripColors(plan.lastacs);
+            String cleanPlanName = PlayerBlockListFragment.cleanName(plan.lastacs);
             if (filter != null) {
                 if (!cleanPlanName.toLowerCase().contains(filter.toLowerCase())) continue;
             } else if (!showBlocks) continue;
@@ -158,7 +158,7 @@ public class HistoryRenderer {
         for (ActionsHistory.UnitsKilledByPlayers kunit : queue) {
             if (kunit == null || kunit.unitType == null) continue;
 
-            String cleanKName = Strings.stripColors(kunit.playerName);
+            String cleanKName = PlayerBlockListFragment.cleanName(kunit.playerName).toLowerCase();
 
             if (filter != null) {
                 if (!cleanKName.contains(filter.toLowerCase())) continue;

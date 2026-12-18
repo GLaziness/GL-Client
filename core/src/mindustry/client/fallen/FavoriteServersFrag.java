@@ -31,12 +31,15 @@ public class FavoriteServersFrag extends Table {
     private float lastX = 0, lastY = 0;
     private boolean centered = false;
     private Timer.Task refreshTask;
+    private static final float windowHeight = 250f;
 
     public static class FavoriteServer {
         public String name;
         public String ip;
         public int port;
         public transient Host lastHost;
+        /** Последний пинг не прошёл. */
+        public transient boolean offline;
 
         public FavoriteServer() {}
 
@@ -94,9 +97,7 @@ public class FavoriteServersFrag extends Table {
                 p.top();
                 p.add(container).growX().top().pad(0);
                 rebuild();
-            }).growX().top().update(pane -> {
-                if(Core.scene.getScrollFocus() == pane && !Core.input.shift()) Core.scene.setScrollFocus(null);
-            });
+            }).growX().top().maxHeight(windowHeight).update(HoverScroll::update);
         }).growX().top();
 
         update(() -> {
@@ -119,7 +120,7 @@ public class FavoriteServersFrag extends Table {
         int cols = Core.settings.getInt("fav-columns", 2);
         float cardWidth = 280f;
         float totalWidth = cardWidth * cols + (cols - 1) * 4f + 20f;
-        setSize(Mathf.clamp(totalWidth, 400f, Core.graphics.getWidth() * 0.9f), 250f);
+        setSize(Mathf.clamp(totalWidth, 400f, Core.graphics.getWidth() * 0.9f), windowHeight);
     }
 
     private void loadFavorites() {
@@ -176,6 +177,7 @@ public class FavoriteServersFrag extends Table {
 
                 // Динамическая инфа (Карта | Игроки | Пинг)
                 info.add(new Label(() -> {
+                    if (server.offline) return "[scarlet]Offline[]";
                     if (server.lastHost == null) return "[gray]Pinging...[]";
                     Host h = server.lastHost;
                     String players = "[white]"+ h.players + (h.playerLimit > 0 ? "/" + h.playerLimit : "");
@@ -197,13 +199,9 @@ public class FavoriteServersFrag extends Table {
 
             // Интервал авто-обновления
             t.table(refreshInfo -> {
-                refreshInfo.add(arc.Core.bundle.get("gl.ui.favoriteservers.2")).fontScale(0.75f).right();
-                int currentInterval = Core.settings.getInt("fav-refresh-interval", 30);
-                refreshInfo.add(" " + currentInterval + "s[]").color(Pal.accent).fontScale(0.85f);
-                refreshInfo.button(Icon.refresh, Styles.cleari, () -> {
-                    refreshAll();
-                    Log.info("Refreshing servers...");
-                }).size(28f).tooltip(arc.Core.bundle.get("gl.ui.favoriteservers.3"));
+                refreshInfo.add("[lightgray]Auto-refresh interval:[]").fontScale(0.75f).right();
+                refreshInfo.label(() -> " " + Core.settings.getInt("fav-refresh-interval", 30) + "s").color(Pal.accent).fontScale(0.85f);
+                refreshInfo.button(Icon.refresh, Styles.cleari, this::refreshAll).size(28f).tooltip("Refresh now");
             }).growX().right();
             t.row();
 
@@ -234,97 +232,100 @@ public class FavoriteServersFrag extends Table {
                     rebuild();
                 }).growX().get();
 
-                Label intervalLabel = new Label("", Styles.outlineLabel);
-                intervalLabel.update(() -> {
-                    intervalLabel.setText(String.valueOf((int)slider.getValue()) + "s");
-                });
-                colsTable.add(intervalLabel).width(40f).padLeft(5f);
+                Label colsLabel = new Label("", Styles.outlineLabel);
+                colsLabel.update(() -> colsLabel.setText(String.valueOf((int)slider.getValue())));
+                colsTable.add(colsLabel).width(40f).padLeft(5f);
             }).growX();
             t.row();
 
             t.add("@server.add").left().padTop(8f).padBottom(5f).color(Pal.accent);
             t.row();
 
+            Table list = new Table();
+
             t.table(input -> {
                 TextField ipField = input.field("", text -> {}).maxTextLength(100).growX().get();
                 ipField.setMessageText("127.0.0.1:6567");
-                input.button(Icon.add, Styles.cleari, () -> addFavoriteServer(ipField, dialog)).size(40f);
+                input.button(Icon.add, Styles.cleari, () -> {
+                    if (addFavoriteServer(ipField.getText())) {
+                        ipField.setText("");
+                        buildSettingsList(list);
+                    }
+                }).size(40f);
             }).row();
 
             t.add("@favorites.list").left().padTop(8f).padBottom(4f).color(Pal.accent);
             t.row();
 
-            ScrollPane scroll = new ScrollPane(new Table(list -> {
-                list.defaults().growX().pad(2f);
-                if (favorites.isEmpty()) {
-                    list.add(arc.Core.bundle.get("gl.ui.favoriteservers.5")).center().padTop(10f).fontScale(0.9f);
-                    return;
-                }
-
-                for (int i = 0; i < favorites.size; i++) {
-                    FavoriteServer s = favorites.get(i);
-                    final int index = i;
-                    list.table(row -> {
-                        row.left().defaults().pad(1f);
-
-                        row.button(Icon.upOpen, Styles.cleari, () -> {
-                            if (index > 0) {
-                                favorites.insert(index - 1, favorites.remove(index));
-                                saveFavorites();
-                                rebuild();
-                                dialog.hide();
-                                showSettings();
-                            }
-                        }).size(26f).disabled(b -> index == 0).tooltip(arc.Core.bundle.get("gl.ui.favoriteservers.6"));
-
-                        row.button(Icon.copy, Styles.cleari, () -> {
-                            Core.app.setClipboardText(s.displayIP());
-                            Vars.ui.showInfoFade("@copied");
-                        }).size(26f).tooltip(arc.Core.bundle.get("gl.ui.favoriteservers.7"));
-
-                        row.button(Icon.downOpen, Styles.cleari, () -> {
-                            if (index < favorites.size - 1) {
-                                favorites.insert(index + 1, favorites.remove(index));
-                                saveFavorites();
-                                rebuild();
-                                dialog.hide();
-                                showSettings();
-                            }
-                        }).size(26f).disabled(b -> index == favorites.size - 1).tooltip(arc.Core.bundle.get("gl.ui.favoriteservers.8"));
-
-                        row.add(new Label(() -> s.displayName()))
-                                .growX()
-                                .fontScale(0.9f)
-                                .left()
-                                .ellipsis(true)
-                                .padLeft(8f)
-                                .color(Color.white);
-
-                        row.button(Icon.trash, Styles.cleari, () -> {
-                            favorites.remove(s);
-                            saveFavorites();
-                            rebuild();
-                            dialog.hide();
-                            showSettings();
-                        }).size(26f).tooltip("@delete");
-
-                    }).growX().margin(2f);
-                    list.row();
-                }
-            }));
-
-            t.add(scroll);
+            buildSettingsList(list);
+            t.add(new ScrollPane(list));
         }).growX();
 
         dialog.addCloseButton();
         dialog.show();
     }
 
-    private void addFavoriteServer(TextField ipField, BaseDialog dialog) {
-        String ip = ipField.getText().trim();
-        if (ip.isEmpty()) {
-            ui.showInfo(arc.Core.bundle.get("gl.ui.favoriteservers.9"));
+    /** Список серверов в настройках: пересобирается на месте, без закрытия диалога. */
+    private void buildSettingsList(Table list) {
+        list.clear();
+        list.defaults().growX().pad(2f);
+        if (favorites.isEmpty()) {
+            list.add("[gray]No servers[]").center().padTop(10f).fontScale(0.9f);
             return;
+        }
+
+        for (int i = 0; i < favorites.size; i++) {
+            FavoriteServer s = favorites.get(i);
+            final int index = i;
+            list.table(row -> {
+                row.left().defaults().pad(1f);
+
+                row.button(Icon.upOpen, Styles.cleari, () -> {
+                    favorites.insert(index - 1, favorites.remove(index));
+                    onListChanged(list);
+                }).size(26f).disabled(b -> index == 0).tooltip("Move up");
+
+                row.button(Icon.copy, Styles.cleari, () -> {
+                    Core.app.setClipboardText(s.displayIP());
+                    Vars.ui.showInfoFade("@copied");
+                }).size(26f).tooltip("Copy IP");
+
+                row.button(Icon.downOpen, Styles.cleari, () -> {
+                    favorites.insert(index + 1, favorites.remove(index));
+                    onListChanged(list);
+                }).size(26f).disabled(b -> index == favorites.size - 1).tooltip("Move down");
+
+                row.add(new Label(s::displayName))
+                        .growX()
+                        .fontScale(0.9f)
+                        .left()
+                        .ellipsis(true)
+                        .padLeft(8f)
+                        .color(Color.white);
+
+                row.button(Icon.trash, Styles.cleari, () -> {
+                    favorites.remove(s);
+                    onListChanged(list);
+                }).size(26f).tooltip("@delete");
+
+            }).growX().margin(2f);
+            list.row();
+        }
+    }
+
+    private void onListChanged(Table list) {
+        saveFavorites();
+        rebuild();
+        // пересборка посреди обработки клика по кнопке этого же списка — откладываем
+        Core.app.post(() -> buildSettingsList(list));
+    }
+
+    /** @return true, если сервер добавлен */
+    private boolean addFavoriteServer(String text) {
+        String ip = text.trim();
+        if (ip.isEmpty()) {
+            ui.showInfo("Enter server address");
+            return false;
         }
 
         String address = ip;
@@ -344,8 +345,8 @@ public class FavoriteServersFrag extends Table {
             String finalAddress = address;
             int finalPort = port;
             if (favorites.contains(s -> s.ip.equals(finalAddress) && s.port == finalPort)) {
-                ui.showInfo(arc.Core.bundle.get("gl.ui.favoriteservers.10"));
-                return;
+                ui.showInfo("Server already in favorites");
+                return false;
             }
 
             FavoriteServer newServer = new FavoriteServer(address, port);
@@ -353,11 +354,10 @@ public class FavoriteServersFrag extends Table {
             saveFavorites();
             rebuild();
             refreshServer(newServer);
-
-            dialog.hide();
-            showSettings();
+            return true;
         } catch (Exception e) {
-            ui.showInfo(arc.Core.bundle.get("gl.ui.favoriteservers.11"));
+            ui.showInfo("Invalid format\nUse: IP:Port\nExample: 127.0.0.1:6567");
+            return false;
         }
     }
 
@@ -374,24 +374,23 @@ public class FavoriteServersFrag extends Table {
 
     public void refreshAll() {
         if(!visible || !Core.settings.getBool("favoriteservers", true)) return;
-        for (FavoriteServer s : favorites) {
-            net.pingHost(s.ip, s.port, host -> s.lastHost = host, e -> s.lastHost = null);
-        }
+        for (FavoriteServer s : favorites) refreshServer(s);
     }
 
+    // подписи карточек обновляются сами (Label с Prov), пересобирать окно не нужно
     public void refreshServer(FavoriteServer server) {
         net.pingHost(server.ip, server.port, host -> {
             server.lastHost = host;
-            Core.app.post(this::rebuild);
+            server.offline = false;
         }, e -> {
             server.lastHost = null;
-            Core.app.post(this::rebuild);
+            server.offline = true;
         });
     }
 
     public void toggle() {
         visible = !visible;
-        if (visible) { rebuild(); toFront(); }
+        if (visible) { rebuild(); toFront(); scheduleRefresh(); }
     }
 
     public void dispose() {

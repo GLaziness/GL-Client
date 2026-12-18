@@ -252,7 +252,7 @@ public class ActivityLogger {
     }
     private static void addLocalMessage(String msg) {
         if (ui.chatfrag == null) return;
-        ChatFragment.ChatMessage m = ui.chatfrag.addMessage(msg, null, null, "", msg);
+        ChatFragment.ChatMessage m = ui.chatfrag.addAlert(msg);
         NetClient.findCoords(m);
     }
 
@@ -292,7 +292,7 @@ public class ActivityLogger {
                         "[accent]Игрок:[] " + name + "\n" +
                         "[lightgray]Сломано:[] " + breaks + " | [lightgray]Построено:[] " + builds;
 
-                Vars.player.sendMessage(alert);
+                ui.chatfrag.addAlert(alert);
             }
         }
     }

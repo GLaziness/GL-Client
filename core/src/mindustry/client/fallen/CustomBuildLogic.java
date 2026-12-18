@@ -1,16 +1,24 @@
 package mindustry.client.fallen;
 
+import arc.Core;
+import arc.scene.ui.ScrollPane;
+import arc.scene.ui.TextField;
+import arc.scene.ui.layout.Table;
 import arc.struct.ObjectSet;
 import arc.struct.Seq;
 import arc.util.Time;
-import arc.util.Timer;
+import arc.util.Tmp;
 import mindustry.content.Blocks;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.gen.Call;
+import mindustry.gen.Icon;
 import mindustry.gen.Unit;
+import mindustry.ui.Styles;
+import mindustry.ui.dialogs.BaseDialog;
 import mindustry.world.Block;
+import mindustry.world.Build;
 import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock;
 import mindustry.world.blocks.defense.turrets.Turret;
@@ -18,6 +26,7 @@ import mindustry.world.blocks.storage.CoreBlock;
 
 import java.util.Objects;
 
+import static mindustry.Vars.content;
 import static mindustry.Vars.control;
 import static mindustry.Vars.player;
 import static mindustry.Vars.state;
@@ -33,11 +42,22 @@ public class CustomBuildLogic {
     private static float rotateTimer = 0f;
     private static final float ROTATE_DELAY = 10f;
 
+    private static final Seq<PendingBuild> pendingBuilds = new Seq<>();
+    private static float pendingTimer = 0f;
+    private static final float PENDING_DELAY = 6f;
+
     public static void update() {
-        if (state.isPaused() || !state.isGame()) return;
+        if (!state.isGame()) {
+            configQueue.clear();
+            rotateQueue.clear();
+            pendingBuilds.clear();
+            return;
+        }
+        if (state.isPaused()) return;
 
         updateConfigQueue();
         updateRotateQueue();
+        updatePendingBuilds();
     }
 
     private static void updateConfigQueue() {
@@ -113,19 +133,129 @@ public class CustomBuildLogic {
         Call.rotateBlock(player, building, clockwise);
     }
 
-    private static boolean isProtected(Building b) {
-        if (b == null) return false;
-        if (b.block instanceof CoreBlock) return true;
+    private static final String PROTECTED_BLOCKS_KEY = "placeSchematicProtectedBlocks";
+    private static final ObjectSet<Block> protectedBlocks = new ObjectSet<>();
+    private static boolean protectedLoaded = false;
 
-        // блоки, которые не должны сноситься (источники/поглотители, спавн)
-        if (b.block == Blocks.spawn ||
-                b.block == Blocks.powerSource || b.block == Blocks.powerVoid ||
-                b.block == Blocks.itemSource || b.block == Blocks.itemVoid ||
-                b.block == Blocks.liquidSource || b.block == Blocks.liquidVoid) {
-            return true;
+    private static void ensureProtectedLoaded() {
+        if (protectedLoaded) return;
+        protectedLoaded = true;
+        protectedBlocks.clear();
+
+        if (!Core.settings.has(PROTECTED_BLOCKS_KEY)) {
+            resetProtectedToDefaults(false);
+            return;
         }
 
-        return false;
+        String raw = Core.settings.getString(PROTECTED_BLOCKS_KEY, "");
+        if (!raw.isEmpty()) {
+            for (String name : raw.split(",")) {
+                if (name.isEmpty()) continue;
+                Block b = content.block(name);
+                if (b != null) {
+                    protectedBlocks.add(b);
+                }
+            }
+        }
+    }
+
+    private static void resetProtectedToDefaults(boolean save) {
+        protectedBlocks.clear();
+        for (Block b : content.blocks()) {
+            if (b instanceof CoreBlock) {
+                protectedBlocks.add(b);
+            }
+        }
+        protectedBlocks.add(Blocks.itemSource);
+        protectedBlocks.add(Blocks.liquidSource);
+        protectedBlocks.add(Blocks.powerSource);
+
+        if (save) {
+            saveProtectedBlocks();
+        }
+    }
+
+    private static void saveProtectedBlocks() {
+        StringBuilder sb = new StringBuilder();
+        for (Block b : protectedBlocks) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(b.name);
+        }
+        Core.settings.put(PROTECTED_BLOCKS_KEY, sb.toString());
+    }
+
+    public static void showProtectedBlocksDialog() {
+        ensureProtectedLoaded();
+
+        BaseDialog dialog = new BaseDialog("Неразрушаемые блоки при перестройке");
+        dialog.cont.defaults().pad(4f);
+
+        TextField searchField = new TextField();
+        searchField.setMessageText("Поиск блока...");
+
+        Table grid = new Table();
+        final Runnable[] rebuildGrid = {null};
+
+        rebuildGrid[0] = () -> {
+            grid.clearChildren();
+            String query = searchField.getText().trim().toLowerCase();
+            int cols = 10;
+            int col = 0;
+
+            for (Block b : content.blocks()) {
+                if (!b.hasBuilding() || b instanceof ConstructBlock || b == Blocks.spawn) continue;
+                if (!query.isEmpty()
+                        && !b.localizedName.toLowerCase().contains(query)
+                        && !b.name.toLowerCase().contains(query)) {
+                    continue;
+                }
+
+                grid.button(t -> t.image(b.uiIcon).size(32f), Styles.clearTogglei, () -> {
+                    if (!protectedBlocks.add(b)) {
+                        protectedBlocks.remove(b);
+                    }
+                    saveProtectedBlocks();
+                }).checked(btn -> protectedBlocks.contains(b))
+                        .size(44f).pad(2f).tooltip(b.localizedName);
+
+                if (++col % cols == 0) {
+                    grid.row();
+                }
+            }
+        };
+
+        searchField.changed(rebuildGrid[0]);
+        rebuildGrid[0].run();
+
+        dialog.cont.table(top -> {
+            top.image(Icon.zoom).padRight(6f);
+            top.add(searchField).width(280f).padRight(8f);
+            top.button("По умолчанию", () -> {
+                resetProtectedToDefaults(true);
+                rebuildGrid[0].run();
+            }).height(38f).padRight(4f);
+            top.button("Очистить", () -> {
+                protectedBlocks.clear();
+                saveProtectedBlocks();
+                rebuildGrid[0].run();
+            }).height(38f);
+        }).row();
+
+        dialog.cont.label(() -> "Выбрано блоков: " + protectedBlocks.size).padBottom(4f).row();
+
+        ScrollPane pane = new ScrollPane(grid);
+        pane.setFadeScrollBars(false);
+        dialog.cont.add(pane).size(520f, 380f).row();
+
+        dialog.addCloseButton();
+        dialog.show();
+    }
+
+    private static boolean isProtected(Building b) {
+        if (b == null) return false;
+        if (b.block == Blocks.spawn) return true;
+        ensureProtectedLoaded();
+        return protectedBlocks.contains(b.block);
     }
 
     /**
@@ -251,14 +381,24 @@ public class CustomBuildLogic {
 
         plans = filteredPlans;
 
-        Seq<PendingBuild> toBuild = new Seq<>();
+        Seq<PendingBuild> newlyPending = new Seq<>();
         ObjectSet<Building> allToRemove = new ObjectSet<>();
 
         for (BuildPlan s : plans) {
+            s.bounds(Tmp.r1);
+
+            Seq<BuildPlan> ready = new Seq<>();
+        var pendingIt = pendingBuilds.iterator();
+            while (pendingIt.hasNext()) {
+                if (Tmp.r1.overlaps(pendingIt.next().plan.bounds(Tmp.r2))) {
+                    pendingIt.remove();
+                }
+            }
+
             var it = unit.plans.iterator();
             while (it.hasNext()) {
                 BuildPlan p = it.next();
-                if (p.x == s.x && p.y == s.y) {
+                if (!p.breaking && p.x == s.x && p.y == s.y) {
                     control.input.playerPlanTree.remove(p);
                     it.remove();
                 }
@@ -283,12 +423,20 @@ public class CustomBuildLogic {
                     return;
                 }
 
-                if (isSameBlock(other, s)) {
-                    currentBuild[0] = other;
-                } else {
-                    if (other.tileX() != s.x || other.tileY() != s.y || !s.block.canReplace(other.block)) {
+                if (other instanceof ConstructBlock.ConstructBuild co) {
+                    if (co.wasConstructing && co.current == s.block && co.tileX() == s.x && co.tileY() == s.y) {
+                        currentBuild[0] = other;
+                    } else if (co.wasConstructing) {
                         blockers.add(other);
                     }
+                    // Если !co.wasConstructing (идёт разборка), просто ждём её завершения в pendingBuilds.
+                    return;
+                }
+
+                if (isSameBlock(other, s)) {
+                    currentBuild[0] = other;
+                } else if (other.tileX() != s.x || other.tileY() != s.y || !s.block.canReplace(other.block)) {
+                    blockers.add(other);
                 }
             });
 
@@ -313,110 +461,168 @@ public class CustomBuildLogic {
             }
 
             allToRemove.addAll(blockers);
-            toBuild.add(new PendingBuild(new BuildPlan(s.x, s.y, s.rotation, s.block, s.config), blockers));
+            newlyPending.add(new PendingBuild(new BuildPlan(s.x, s.y, s.rotation, s.block, s.config)));
         }
 
         if (!allToRemove.isEmpty()) {
+            Seq<BuildPlan> breakBatch = UnitSchemBuilder.shouldInterceptBreaks() ? new Seq<>() : null;
             for (Building b : allToRemove) {
                 if (isProtected(b)) continue;
 
                 BuildPlan breakPlan = new BuildPlan(b.tileX(), b.tileY());
                 breakPlan.breaking = true;
 
-                boolean exists = false;
-                for (BuildPlan p : unit.plans) {
-                    if (p.breaking && p.x == breakPlan.x && p.y == breakPlan.y) {
-                        exists = true;
-                        break;
+                if (!hasBreakPlanAt(unit, breakPlan.x, breakPlan.y)) {
+                    if (breakBatch != null && !UnitSchemBuilder.isActiveProcessorAt(breakPlan.x, breakPlan.y)) {
+                        breakBatch.add(breakPlan);
+                    } else {
+                        unit.plans.addLast(breakPlan);
+                        control.input.playerPlanTree.insert(breakPlan);
                     }
                 }
-
-                if (!exists) {
-                    unit.plans.addLast(breakPlan);
-                    control.input.playerPlanTree.insert(breakPlan);
+            }
+            if (breakBatch != null && !breakBatch.isEmpty() && !UnitSchemBuilder.enqueueAuto(breakBatch)) {
+                for (BuildPlan bp : breakBatch) {
+                    unit.plans.addLast(bp);
+                    control.input.playerPlanTree.insert(bp);
                 }
             }
         }
 
-        if (!toBuild.isEmpty()) {
-            final Unit startUnit = player.unit();
-
-            Timer.schedule(new Timer.Task() {
-                @Override
-                public void run() {
-                    if (!state.isGame() || player.unit() != startUnit || player.unit() == null) {
-                        this.cancel();
-                        return;
-                    }
-
-                    var pendingIt = toBuild.iterator();
-                    while (pendingIt.hasNext()) {
-                        PendingBuild pending = pendingIt.next();
-
-                        // Проверяем, остались ли ещё не снесённые блокеры именно для этого плана.
-                        boolean stillBlocked = false;
-                        for (Building b : pending.blockers) {
-                            if (b.isAdded() && world.build(b.tileX(), b.tileY()) == b) {
-                                stillBlocked = true;
-                                break;
-                            }
-                        }
-
-                        if (stillBlocked) {
-                            pending.attempts++;
-                            if (pending.attempts > 25) {
-                                // Снос завис (защищённый/заблокированный блок и т.п.) - план пропускаем,
-                                // но НЕ ставим постройку поверх ещё существующего здания.
-                                pendingIt.remove();
-                            }
-                            continue;
-                        }
-
-                        BuildPlan s = pending.plan;
-
-                        // Финальная проверка перед постановкой в очередь: вдруг там уже что-то появилось
-                        Building existing = world.build(s.x, s.y);
-                        if (existing != null && existing.team == player.team() && isSameStructure(existing, s)
-                                && !(existing instanceof ConstructBlock.ConstructBuild)) {
-                            Object currentConfig = existing.config();
-                            if (!Objects.equals(currentConfig, s.config)) {
-                                queueConfig(existing, s.config);
-                            }
-                            pendingIt.remove();
-                            continue;
-                        }
-
-                        if (existing != null && existing.team == player.team() && isProtected(existing)) {
-                            // На месте плана оказался защищённый блок - пропускаем, чтобы не застрять навечно.
-                            pendingIt.remove();
-                            continue;
-                        }
-
-                        // Всё, что дошло сюда — либо пусто, либо чужой/другой блок, либо наша же
-                        // стройка в процессе (тот же блок, ConstructBlock.ConstructBuild) — во всех
-                        // этих случаях план нужно поставить, чтобы стройка либо началась, либо продолжилась.
-                        player.unit().plans.addLast(s);
-                        control.input.playerPlanTree.insert(s);
-
-                        pendingIt.remove();
-                    }
-
-                    if (toBuild.isEmpty()) {
-                        this.cancel();
-                    }
-                }
-            }, 0.4f, 0.4f);
+        if (!newlyPending.isEmpty()) {
+            pendingBuilds.addAll(newlyPending);
+            processPendingBuilds();
         }
+    }
+
+    private static void updatePendingBuilds() {
+        if (pendingBuilds.isEmpty()) return;
+
+        pendingTimer += Time.delta;
+        if (pendingTimer < PENDING_DELAY) return;
+        pendingTimer = 0f;
+
+        processPendingBuilds();
+    }
+
+    private static void processPendingBuilds() {
+        Unit unit = player.unit();
+        if (unit == null) return;
+
+        Seq<BuildPlan> ready = new Seq<>();
+        var pendingIt = pendingBuilds.iterator();
+        while (pendingIt.hasNext()) {
+            PendingBuild pending = pendingIt.next();
+            BuildPlan s = pending.plan;
+
+            final boolean[] blocked = {false};
+            final boolean[] permanentBlock = {false};
+            final boolean[] stillHasWork = {false};
+            final Building[] completedSame = {null};
+            final boolean[] constructingSame = {false};
+
+            s.block.iterateTaken(s.x, s.y, (tx, ty) -> {
+                Tile tile = world.tile(tx, ty);
+                if (tile == null) {
+                    permanentBlock[0] = true;
+                    return;
+                }
+
+                Building other = tile.build;
+                if (other == null) return;
+
+                if (other.team != player.team() || isProtected(other)) {
+                    permanentBlock[0] = true;
+                    return;
+                }
+
+                if (other instanceof ConstructBlock.ConstructBuild co) {
+                    if (co.wasConstructing && co.current == s.block && co.tileX() == s.x && co.tileY() == s.y) {
+                        constructingSame[0] = true;
+                    } else {
+                        blocked[0] = true;
+                        // Если идёт разборка (!wasConstructing) или в очереди есть снос этого ConstructBuild — ждём.
+                        if (!co.wasConstructing || hasBreakPlanAt(unit, co.tileX(), co.tileY())) {
+                            stillHasWork[0] = true;
+                        }
+                    }
+                    return;
+                }
+
+                if (isSameBlock(other, s)) {
+                    completedSame[0] = other;
+                    return;
+                }
+
+                if (other.tileX() == s.x && other.tileY() == s.y && s.block.canReplace(other.block)) {
+                    return;
+                }
+
+                blocked[0] = true;
+                if (hasBreakPlanAt(unit, other.tileX(), other.tileY())) {
+                    stillHasWork[0] = true;
+                }
+            });
+
+            if (permanentBlock[0]) {
+                pendingIt.remove();
+                continue;
+            }
+
+            if (completedSame[0] != null) {
+                Building existing = completedSame[0];
+                if (!Objects.equals(existing.config(), s.config)) {
+                    queueConfig(existing, s.config);
+                }
+                if (s.block.rotate && existing.rotation != s.rotation && !isRotationIgnorable(s.block)) {
+                    queueRotation(existing, s.rotation);
+                }
+                pendingIt.remove();
+                continue;
+            }
+
+            if (blocked[0]) {
+                if (!stillHasWork[0]) {
+                    // Снос был отменён игроком или место занял незапланированный блок — не зависаем.
+                    pendingIt.remove();
+                }
+                continue;
+            }
+
+            if (!constructingSame[0] && !Build.validPlaceIgnoreUnits(s.block, player.team(), s.x, s.y, s.rotation, true, false)) {
+                // Место чисто от построек, но рельеф/правила не дают поставить блок.
+                pendingIt.remove();
+                continue;
+            }
+
+            ready.add(s);
+            pendingIt.remove();
+        }
+
+        if (!ready.isEmpty()) {
+            if (!UnitSchemBuilder.shouldInterceptPlans() || !UnitSchemBuilder.enqueueAuto(ready)) {
+                for (BuildPlan s : ready) {
+                    unit.addBuild(s);
+                }
+            }
+        }
+    }
+
+    private static boolean hasBreakPlanAt(Unit unit, int x, int y) {
+        if (UnitSchemBuilder.hasBreakPlanAt(x, y)) return true;
+        for (BuildPlan p : unit.plans) {
+            if (p.breaking && p.x == x && p.y == y) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static class PendingBuild {
         final BuildPlan plan;
-        final ObjectSet<Building> blockers;
-        int attempts = 0;
 
-        PendingBuild(BuildPlan plan, ObjectSet<Building> blockers) {
+        PendingBuild(BuildPlan plan) {
             this.plan = plan;
-            this.blockers = blockers;
         }
     }
 

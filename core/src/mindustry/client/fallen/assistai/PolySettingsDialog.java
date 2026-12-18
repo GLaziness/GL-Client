@@ -62,6 +62,19 @@ public class PolySettingsDialog extends BaseDialog{
                 SelfBuilderAI.findClosestPlan = b;
                 Core.settings.put("poly-closest", b);
             });
+            // FD's addition: search radius and keeping away from enemy units
+            slider(t, "@client.polyai.radius", 500, 20000, 500, SelfBuilderAI.buildRadius, v -> (int)(v / mindustry.Vars.tilesize) + " " + Core.bundle.get("unit.blocks"), v -> {
+                SelfBuilderAI.buildRadius = v;
+                Core.settings.put("poly-build-radius", v);
+            });
+            check(t, "@client.polyai.avoidunits", SelfBuilderAI.avoidEnemyUnits, b -> {
+                SelfBuilderAI.avoidEnemyUnits = b;
+                Core.settings.put("poly-avoid-enemy-units", b);
+            });
+            slider(t, "@client.polyai.avoidrange", 60, 800, 10, SelfBuilderAI.enemyUnitAvoidRange, v -> (int)(v / mindustry.Vars.tilesize) + " " + Core.bundle.get("unit.blocks"), v -> {
+                SelfBuilderAI.enemyUnitAvoidRange = v;
+                Core.settings.put("poly-avoid-enemy-range", v);
+            });
         });
 
         section(Icon.production, "@client.polyai.afk", t -> {
@@ -91,6 +104,14 @@ public class PolySettingsDialog extends BaseDialog{
         });
 
         section(Icon.players, "@client.polyai.filter", t -> {
+            check(t, "@client.polyai.assistbuild", PolyFilter.allowAssistBuild, b -> {
+                PolyFilter.allowAssistBuild = b;
+                Core.settings.put("poly-assist-build", b);
+            });
+            check(t, "@client.polyai.assistbreak", PolyFilter.allowAssistBreak, b -> {
+                PolyFilter.allowAssistBreak = b;
+                Core.settings.put("poly-assist-break", b);
+            });
             check(t, "@client.polyai.onlywhitelist", PolyFilter.onlyWhitelist, b -> {
                 PolyFilter.onlyWhitelist = b;
                 Core.settings.put("poly-only-whitelist", b);
@@ -179,5 +200,21 @@ public class PolySettingsDialog extends BaseDialog{
 
     private void check(Table t, String name, boolean current, Boolc changed){
         t.check(name, current, changed).left().padTop(4f).row();
+    }
+
+    private void slider(Table t, String title, float min, float max, float step, float current, arc.func.Func<Float, String> format, arc.func.Floatc changed){
+        Slider slider = new Slider(min, max, step, false);
+        slider.setValue(current);
+        Label value = new Label(format.get(slider.getValue()), Styles.outlineLabel);
+        Table content = new Table();
+        content.add(title, Styles.outlineLabel).left().growX().wrap();
+        content.add(value).padLeft(10f).right();
+        content.margin(3f, 33f, 3f, 33f);
+        content.touchable = Touchable.disabled;
+        slider.changed(() -> {
+            changed.get(slider.getValue());
+            value.setText(format.get(slider.getValue()));
+        });
+        t.stack(slider, content).growX().padTop(6f).row();
     }
 }

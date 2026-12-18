@@ -7,6 +7,7 @@ import arc.graphics.*;
 import arc.graphics.g2d.*;
 import arc.math.*;
 import arc.scene.*;
+import arc.scene.event.*;
 import arc.scene.ui.*;
 import arc.scene.ui.Label.*;
 import arc.scene.ui.TextField.*;
@@ -15,6 +16,7 @@ import arc.struct.*;
 import arc.util.*;
 import arc.util.Timer;
 import mindustry.*;
+import arc.input.*;
 import mindustry.client.*;
 import mindustry.client.fallen.ChatTranslator;
 import mindustry.client.ui.*;
@@ -36,6 +38,12 @@ public class ChatFragment extends Table{
     private static int messagesShown = 10;
     private static final ImageButton.ImageButtonStyle uploadStyle = new ImageButton.ImageButtonStyle(Styles.emptyi);
     public Seq<ChatMessage> messages = new Seq<>();
+    /** Уведомления (гриф, смерти юнитов, узлы...), рисуются отдельной панелью над чатом при включенной настройке alertchat */
+    public Seq<ChatMessage> alerts = new Seq<>();
+    private static final int alertsShown = 6;
+    private static final float alertLifetime = 15f, alertFade = 2f; // секунды
+    private int alertScroll = 0;
+    private float alertsBottom = Float.MAX_VALUE;
     private float fadetime;
     private boolean shown = false;
     public TextField chatfield;
@@ -50,6 +58,8 @@ public class ChatFragment extends Table{
     private int historyPos = 0;
     private int scrollPos = 0;
     private boolean lastFrameHadFocus;
+    /** Последнее применённое состояние настроек forcestripcolor* */
+    private int colorStripMode;
 
     public Seq<Autocompleteable> completion = new Seq<>(); // FINISHME: The autocompletion system is awful.
     private int completionPos = -1;
@@ -71,6 +81,12 @@ public class ChatFragment extends Table{
         });
 
         update(() -> {
+            int stripMode = stripMode();
+            if(stripMode != colorStripMode){
+                colorStripMode = stripMode;
+                restripe();
+            }
+
             boolean hasOtherFocus = (scene.getKeyboardFocus() != null && !chatfield.hasKeyboard()) && !(ui.minimapfrag.shown() && !(scene.getKeyboardFocus() instanceof TextField));
 
             if(input.keyTap(Binding.chat) && !hasOtherFocus && !lastFrameHadFocus && !ui.consolefrag.shown()){
@@ -106,7 +122,12 @@ public class ChatFragment extends Table{
                 if (input.keyTap(Binding.chatMode) && !tabConsumed) {
                     nextMode();
                 }
-                scrollPos = (int)Mathf.clamp(scrollPos + input.axis(Binding.chatScroll), 0, Math.max(0, messages.size - messagesShown));
+                float scroll = input.axis(Binding.chatScroll);
+                if(alertChat() && input.mouseY() > alertsBottom){
+                    alertScroll = (int)Mathf.clamp(alertScroll + scroll, 0, Math.max(0, alerts.size - alertsShown));
+                }else{
+                    scrollPos = (int)Mathf.clamp(scrollPos + scroll, 0, Math.max(0, messages.size - messagesShown));
+                }
             }
 
             lastFrameHadFocus = hasOtherFocus;
@@ -141,6 +162,8 @@ public class ChatFragment extends Table{
     public void clearMessages(){
         if(!settings.getBool("clearchatonleave")) return;
         messages.clear();
+        alerts.clear();
+        alertScroll = 0;
         history.clear();
         history.insert(0, "");
     }
@@ -165,6 +188,20 @@ public class ChatFragment extends Table{
                 super.paste(content, fireChangeEvent);
             }
         };
+
+        // Ctrl+V без текста в буфере — пробуем прикрепить картинку к сообщению
+        chatfield.addListener(new InputListener(){
+            @Override
+            public boolean keyDown(InputEvent event, KeyCode keycode){
+                if(keycode == KeyCode.v && Core.input.ctrl()){
+                    String text = Core.app.getClipboardText();
+                    if((text == null || text.isEmpty()) && UploadDialog.INSTANCE.pasteImageFromClipboard()){
+                        ui.showInfoToast("Image attached (" + UploadDialog.INSTANCE.imageCount() + ")", 2f);
+                    }
+                }
+                return false;
+            }
+        });
 
         chatfield.updateVisibility();
         chatfield.setFocusTraversal(false);
@@ -284,18 +321,77 @@ public class ChatFragment extends Table{
 
         hoveredButton = null;
         float theight = offsety + spacing + getMarginBottom() + scene.marginBottom;
-        for(int i = scrollPos; i < messages.size && i < messagesShown + scrollPos && (i < fadetime || shown || forceChat); i++){
-            ChatMessage msg = messages.get(i);
+        theight = drawMessages(messages, scrollPos, messagesShown, theight, textWidth, opacity, (i, msg) -> shown || forceChat ? 1f : Mathf.clamp(fadetime - i, 0f, 1f));
+
+        if(alertChat()){
+            alertsBottom = theight;
+            drawMessages(alerts, alertScroll, alertsShown, theight + textspacing * 2, textWidth, opacity, (i, msg) -> shown ? 1f :
+                Mathf.clamp((alertLifetime - Time.timeSinceMillis(msg.alertAt) / 1000f) / alertFade, 0f, 1f));
+        }else{
+            alertsBottom = Float.MAX_VALUE;
+        }
+
+        if(fadetime > 0 && !shown){
+            fadetime -= Time.delta / 180f;
+        }
+
+        if (completion.any() && shown) {
+            float pos = Reflect.<FloatSeq>get(TextField.class, chatfield, "glyphPositions").peek() + chatfield.x;
+            StringBuilder contents = new StringBuilder();
+            int index = 0;
+            for (Autocompleteable auto : completion) {
+                String completion = auto.getHover(chatfield.getText());
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < Math.min(completion.length(), chatfield.getText().length()); i++) {
+                    if (completion.charAt(i) == chatfield.getText().charAt(i)) {
+                        sb.append(completion.charAt(i));
+                    } else {
+                        break;
+                    }
+                }
+                String ending = completion.substring(sb.length());
+                if (index == completionPos) {
+                    contents.append("[#a9d8ff]");
+                }
+                contents.append(ending);
+                contents.append("[]\n");
+                index++;
+            }
+            font.getCache().clear();
+//            float height = font.getCache().getLayouts().sumf(item -> item.height);
+            float height = font.getData().lineHeight * completion.size;
+//            System.out.println(height);
+            font.getCache().addText(contents.toString(), pos, 10f + height);
+            Draw.color(shadowColor);
+            Fill.crect(pos, 10f + font.getData().lineHeight, font.getCache().getLayouts().max(item -> item.width).width, height - font.getData().lineHeight);
+            Draw.color();
+            font.getCache().draw();
+        }
+        Draw.color();
+    }
+
+    private interface MessageAlpha{
+        float get(int index, ChatMessage msg);
+    }
+
+    /** Рисует сообщения list[from, from + count) снизу вверх начиная с высоты theight, возвращает высоту верхнего края. */
+    private float drawMessages(Seq<ChatMessage> list, int from, int count, float theight, float textWidth, float opacity, MessageAlpha alphaf){
+        boolean first = true;
+        for(int i = from; i < list.size && i < count + from; i++){
+            ChatMessage msg = list.get(i);
+            float alpha = alphaf.get(i, msg);
+            if(alpha <= 0f) continue;
 
             layout.setText(font, msg.formattedMessage, Color.white, textWidth, Align.bottomLeft, true);
             theight += layout.height + textspacing;
-            if(i - scrollPos == 0) theight -= textspacing + 1;
+            if(first) theight -= textspacing + 1;
+            first = false;
 
             font.getCache().clear();
             font.getCache().setColor(Color.white);
             font.getCache().addText(msg.formattedMessage, fontoffsetx + offsetx, offsety + theight, textWidth, Align.bottomLeft, true);
 
-            Color color = messages.get(i).backgroundColor;
+            Color color = msg.backgroundColor;
             if (color == null) {
                 color = shadowColor;
                 color.a = shadowColor.a;
@@ -303,9 +399,9 @@ public class ChatFragment extends Table{
                 color.a = .8f;
             }
 
-            if(!shown && !forceChat && fadetime - i < 1f && fadetime - i >= 0f){
-                font.getCache().setAlphas((fadetime - i) * opacity);
-                Draw.color(color.r, color.g, color.b, shadowColor.a * (fadetime - i) * opacity);
+            if(alpha < 1f){
+                font.getCache().setAlphas(alpha * opacity);
+                Draw.color(color.r, color.g, color.b, shadowColor.a * alpha * opacity);
             }else{
                 font.getCache().setAlphas(opacity);
                 Draw.color(color);
@@ -379,7 +475,7 @@ public class ChatFragment extends Table{
 
             if (msg.attachments != null && msg.attachments.any()) {
                 Draw.color();
-                if (!shown) Draw.alpha(Mathf.clamp(fadetime - i, 0, 1) * opacity);
+                if (!shown) Draw.alpha(alpha * opacity);
                 float x = textWidth - 10f;
                 float y = offsety + theight - layout.height;
                 Icon.imageSmall.draw(x, y, layout.height, layout.height);
@@ -389,45 +485,7 @@ public class ChatFragment extends Table{
                 }
             }
         }
-
-
-        if(fadetime > 0 && !shown){
-            fadetime -= Time.delta / 180f;
-        }
-
-        if (completion.any() && shown) {
-            float pos = Reflect.<FloatSeq>get(TextField.class, chatfield, "glyphPositions").peek() + chatfield.x;
-            StringBuilder contents = new StringBuilder();
-            int index = 0;
-            for (Autocompleteable auto : completion) {
-                String completion = auto.getHover(chatfield.getText());
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < Math.min(completion.length(), chatfield.getText().length()); i++) {
-                    if (completion.charAt(i) == chatfield.getText().charAt(i)) {
-                        sb.append(completion.charAt(i));
-                    } else {
-                        break;
-                    }
-                }
-                String ending = completion.substring(sb.length());
-                if (index == completionPos) {
-                    contents.append("[#a9d8ff]");
-                }
-                contents.append(ending);
-                contents.append("[]\n");
-                index++;
-            }
-            font.getCache().clear();
-//            float height = font.getCache().getLayouts().sumf(item -> item.height);
-            float height = font.getData().lineHeight * completion.size;
-//            System.out.println(height);
-            font.getCache().addText(contents.toString(), pos, 10f + height);
-            Draw.color(shadowColor);
-            Fill.crect(pos, 10f + font.getData().lineHeight, font.getCache().getLayouts().max(item -> item.width).width, height - font.getData().lineHeight);
-            Draw.color();
-            font.getCache().draw();
-        }
-        Draw.color();
+        return theight;
     }
 
     //ping format: "x,y [text]"
@@ -516,6 +574,9 @@ public class ChatFragment extends Table{
 
         if (chatMode > 0 && mode == ChatMode.normal && !isCommand) {
             message = applyChatStyle(message, chatMode);
+            if (chatMode == 2) {
+                randomizeGradientColors();
+            }
         }
 
         if (message.length() > chatPacketLimit() || (chatMode > 0 && !isCommand)) {
@@ -523,6 +584,50 @@ public class ChatFragment extends Table{
         } else {
             handleClientCommand(message);
         }
+    }
+
+    // FD's addition: new random gradient colors before every message
+    public static void randomizeGradientColors() {
+        int rndMode = Core.settings.getInt("uchatgradientrnd", 0);
+        if (rndMode == 0) return;
+
+        Color c1 = new Color();
+        Color c2 = new Color();
+
+        if (rndMode == 1) {
+            // 1. Полный рандом (любые оттенки и яркость)
+            c1.set(Mathf.random(), Mathf.random(), Mathf.random(), 1f);
+            c2.set(Mathf.random(), Mathf.random(), Mathf.random(), 1f);
+
+        } else if (rndMode == 2) {
+            // 2. Только яркие (но цвета между собой не согласованы)
+            c1.fromHsv(Mathf.random(360f), Mathf.random(0.75f, 1f), Mathf.random(0.85f, 1f));
+            c2.fromHsv(Mathf.random(360f), Mathf.random(0.75f, 1f), Mathf.random(0.85f, 1f));
+
+        } else if (rndMode == 3) {
+            // 3. Гармоничные градиенты (Цветовая теория: Analogous / Split-Complementary)
+            float baseHue = Mathf.random(360f);
+
+            // Сдвиг оттенка: выбираем либо плавный переход (50-80°), либо неоновый закатный (100-135°)
+            float hueShift = Mathf.randomBoolean() ? Mathf.random(50f, 85f) : Mathf.random(105f, 135f);
+
+            // Случайное направление по цветовому кругу (по часовой или против)
+            if (Mathf.randomBoolean()) hueShift = -hueShift;
+
+            float endHue = (baseHue + hueShift + 360f) % 360f;
+
+            // Насыщенность и яркость держим в «сочном» диапазоне
+            float sat1 = Mathf.random(0.8f, 1f);
+            float sat2 = Mathf.random(0.75f, 0.95f);
+            float val1 = Mathf.random(0.9f, 1f);
+            float val2 = Mathf.random(0.9f, 1f);
+
+            c1.fromHsv(baseHue, sat1, val1);
+            c2.fromHsv(endHue, sat2, val2);
+        }
+
+        Core.settings.put("uchatgradientstart", c1.toString().substring(0, 6));
+        Core.settings.put("uchatgradientend", c2.toString().substring(0, 6));
     }
 
     // GL: colored chat taken from Morj's client: fewer color tags (no tags on spaces or repeated colors),
@@ -842,6 +947,7 @@ public class ChatFragment extends Table{
                 scene.setKeyboardFocus(null);
                 shown = false;
                 scrollPos = 0;
+                alertScroll = 0;
                 sendMessage();
                 UploadDialog.INSTANCE.clearImages();
             });
@@ -910,7 +1016,8 @@ public class ChatFragment extends Table{
 
         if(Core.settings.getBool("hidejoinleave") && sender == null && message != null){
             String clean = Strings.stripColors(message);
-            if(clean.contains("joined!") || clean.contains("left!") || clean.contains("присоединился") || clean.contains("покинул")){
+            if(clean.contains("joined!") || clean.contains("left!") || clean.contains("присоединился") || clean.contains("покинул")
+                    || clean.contains("left the server") || clean.contains("joined the server") || clean.contains("вышел с сервера") || clean.contains("зашёл на сервер")){
                 return new ChatMessage(null, null, null, null, null);
             } else if (clean.contains("Successfully set your name")) {
                 return new ChatMessage(null, null, null, null, null);
@@ -948,6 +1055,59 @@ public class ChatFragment extends Table{
         NetClient.findCoords(addMsg(message));
     }
 
+    public static boolean alertChat(){
+        return settings.getBool("alertchat");
+    }
+
+    /** Вырезать цвета из чужих сообщений чата. */
+    public static boolean forceStripColor(){
+        return settings.getBool("forcestripcolor");
+    }
+
+    /** Распространять forcestripcolor на собственные отправленные сообщения. */
+    public static boolean forceStripColorSelf(){
+        return settings.getBool("forcestripcolorself");
+    }
+
+    /** При forcestripcolor вырезать и цвет ника (иначе ник остаётся окрашенным). */
+    public static boolean forceStripNickColor(){
+        return settings.getBool("forcestripnickcolor");
+    }
+
+    /** Один int на три галочки — по нему перекрашивается уже показанная история. */
+    private static int stripMode(){
+        return (forceStripColor() ? 1 : 0) | (forceStripColorSelf() ? 2 : 0) | (forceStripNickColor() ? 4 : 0);
+    }
+
+    /** Пересобирает formattedMessage у показанных сообщений, чтобы галочки действовали сразу, а не только на новые. */
+    private void restripe(){
+        for(ChatMessage m : messages) m.format();
+        for(ChatMessage m : alerts) m.format();
+    }
+
+    /** Куда сейчас пишутся уведомления: в панель уведомлений или в обычный чат. */
+    public Seq<ChatMessage> alertTarget(){
+        return alertChat() ? alerts : messages;
+    }
+
+    /** Уведомление: при включенной настройке alertchat уходит в панель над чатом, иначе в обычный чат. */
+    public ChatMessage addAlert(String message){
+        if(!alertChat()) return addMsg(message);
+        if(message == null) return null;
+
+        ChatMessage msg = new ChatMessage(message, null, null, "", message);
+        alerts.insert(0, msg);
+        if(alerts.size > 100) alerts.pop();
+        if(alertScroll > 0) alertScroll++;
+        return msg;
+    }
+
+    /** Заново показывает обновленное уведомление (сбрасывает его затухание). */
+    public void refreshAlert(ChatMessage msg, float fadeSeconds){
+        if(alertChat()) msg.alertAt = Time.millis();
+        else doFade(fadeSeconds);
+    }
+
     public void doFade(float seconds){
         fadetime += seconds/3; // Seconds/3 since this is scaled by 3 anyways fadetime -= Time.delta / 180f;
         fadetime = Math.min(fadetime, messagesShown);
@@ -967,6 +1127,8 @@ public class ChatFragment extends Table{
     public static class ChatMessage{
         /** The sender (i.e. "bar") */
         @Nullable public String sender;
+        /** Ник, как его прислал сервер: {@link #sender} после проверки подписи переписывается под имя сертификата (Main.kt). */
+        @Nullable public final String rawSender;
         /** The full formatted message **as sent by the server** (i.e. "[bar]: hello", but with color tags) */
         @Nullable public String message;
         /** The message as reformatted by the client (i.e. "(checkmark) [bar]: hello" but with color tags */
@@ -983,6 +1145,8 @@ public class ChatFragment extends Table{
 
         /** The real time at which the message was received */
         public long receivedAt = Time.millis();
+        /** Время последнего показа в панели уведомлений, от него считается затухание */
+        public long alertAt = receivedAt;
 
         /**
          * Creates a new ChatMessage.
@@ -995,6 +1159,7 @@ public class ChatFragment extends Table{
         public ChatMessage(String message, String sender, Color color, String prefix, String unformatted){
             this.message = message;
             this.sender = sender;
+            this.rawSender = sender;
             this.prefix = prefix;
             this.unformatted = unformatted;
             backgroundColor = color;
@@ -1064,12 +1229,78 @@ public class ChatFragment extends Table{
             return this;
         }
 
+        /**
+         * Текст сообщения для отрисовки с учётом настроек forcestripcolor*.
+         * Вырезаются теги только из formattedMessage — message и unformatted остаются оригинальными,
+         * поэтому настройка обратима и не ломает сверку подписей (она идёт по message/unformatted).
+         */
+        private String displayMessage(){
+            if(message == null) return "";
+            if(!forceStripColor()) return message;
+            if(isOwn() && !forceStripColorSelf()) return message;
+            return stripMessageColors(message, rawSender != null ? rawSender : sender, forceStripNickColor());
+        }
+
+        /**
+         * Сообщение для отрисовки при вырезании цветов: шапка (теги статуса, уровень, ник) остаётся байт в байт
+         * как прислал сервер, теги вырезаются только из тела, куда вставлен [white]. Plain-координаты при этом
+         * не меняются - на них держатся кликабельные области (см. addButton/bracketOffset), поэтому ник не съезжает.
+         * Собрать тело из plain и вставить в него sender нельзя: литеральная '[' шапки + "[color]" ника сливаются
+         * в escape "[[", и начало ника переставало ловить клик.
+         * @param rawSender ник, как его прислал сервер (Player.coloredName), а не переписанный verification'ом sender
+         * @return текст для formattedMessage; если ника в сообщении нет и шапку не определить - полностью plain
+         */
+        public static String stripMessageColors(String message, @Nullable String rawSender, boolean stripNickColor){
+            String plain = Strings.stripColors(message);
+            if(stripNickColor) return plain;
+
+            String nick = rawSender == null ? "" : Strings.stripColors(rawSender);
+            int cut = nick.isEmpty() ? -1 : plain.indexOf(nick);
+            if(cut >= 0){
+                cut += nick.length();
+            }else{
+                // ник в сообщении разошёлся с player.name (<AFK> и уровень приходят отдельным пакетом
+                // переименования) - тогда окрашиваем всю шапку целиком
+                cut = plain.indexOf(':');
+            }
+            int end = cut < 0 ? -1 : rawIndexOf(message, cut);
+            // [white], а не []: в шапке могут свои теги, и один pop снимает только верхний из них,
+            // оставляя тело сообщения окрашенным. Сервер делает так же (NetServer.chatFormatter).
+            return end < 0 ? plain : message.substring(0, end) + "[white]" + Strings.stripColors(message.substring(end));
+        }
+
+        /** Индекс в raw-тексте символа с номером plainIndex в stripColors(raw); обход повторяет stripColors. */
+        private static int rawIndexOf(String raw, int plainIndex){
+            int plain = 0, i = 0;
+            while(i < raw.length()){
+                if(raw.charAt(i) == '['){
+                    int length = Strings.parseColorMarkupPublic(raw, i + 1, raw.length());
+                    if(length >= 0){
+                        i += length + 2; // цветовой тег не даёт ни одного видимого символа
+                        continue;
+                    }
+                }
+                if(plain == plainIndex) return i;
+                i++;
+                plain++;
+            }
+            return -1;
+        }
+
+        /** Своё ли это сообщение (эхо сервера на только что отправленное). */
+        private boolean isOwn(){
+            String raw = rawSender != null ? rawSender : sender;
+            if(raw == null || player == null) return false;
+            String nick = Strings.stripColors(raw).trim();
+            return !nick.isEmpty() && nick.equalsIgnoreCase(Strings.stripColors(player.name).trim());
+        }
+
         private void format(boolean moveButtons) {
             int initial = Strings.stripColors(formattedMessage).length();
             if(sender == null){ //no sender, this is a server message?
                 formattedMessage = prefix + (message == null ? "" : message);
             } else {
-                formattedMessage = prefix + message;
+                formattedMessage = prefix + displayMessage();
             }
             if (moveButtons && buttons != null) {
                 int shift = Strings.stripColors(formattedMessage).length() - initial;

@@ -97,6 +97,11 @@ public class WaveInfoDialog extends BaseDialog{
             groups = Waves.generate(1f / 10f);
             buildGroups();
         }).width(200f);
+
+        buttons.button("@wavegen.title", Icon.chartBar, () -> mindustry.client.fallen.wavegen.WaveGenDialog.open(groups, result -> {
+            groups = result;
+            buildGroups();
+        })).width(240f);
     }
 
     void setup(){

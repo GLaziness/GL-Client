@@ -17,6 +17,8 @@ public class PolyFilter {
     public static int minLevel = Core.settings.getInt("poly-min-lvl", 0);
     public static boolean onlyWhitelist = Core.settings.getBool("poly-only-whitelist", false);
     public static boolean allowCustomLvl = Core.settings.getBool("poly-allow-custom-lvl", true);
+    public static boolean allowAssistBuild = Core.settings.getBool("poly-assist-build", true);
+    public static boolean allowAssistBreak = Core.settings.getBool("poly-assist-break", true);
 
     public static class PlayerInfo {
         public int level = 0;
@@ -55,7 +57,7 @@ public class PolyFilter {
         return info;
     }
 
-    public static boolean canAssist(Player player) {
+    public static boolean canAssist(Player player, boolean isBreaking) {
         if (player == null || player.isLocal()) return false;
 
         String key = getKey(player);
@@ -65,6 +67,10 @@ public class PolyFilter {
 
         // 2. Белый список
         if (whitelist.contains(key)) return true;
+
+        // 3. Глобальные проверки для ВСЕХ, КТО НЕ В ВАЙТЛИСТЕ:
+        if (isBreaking && !allowAssistBreak) return false;
+        if (!isBreaking && !allowAssistBuild) return false;
 
         // 3. Только белый список
         if (onlyWhitelist) return false;

@@ -516,6 +516,20 @@ public class QuickSchemFrag extends Table{
                     fill[0].run();
                 });
             }).padTop(10f).left();
+            // FD's addition: a zip with the categories and the schematics of their slots
+            dialog.cont.table(t -> {
+                t.left().defaults().size(250f, 50f).padRight(8f);
+                t.button(bundle.get("gl.ui.qs.export"), Icon.export, () -> FileChooser.export("quickschems", "zip", this::exportZip));
+                t.button(bundle.get("gl.ui.qs.import"), Icon.download, () -> FileChooser.open("zip", "json").submit(file -> app.post(() -> {
+                    try{
+                        importFile(file);
+                        fill[0].run();
+                    }catch(Throwable e){
+                        Log.err("Could not import quick schematics", e);
+                        ui.showException(e);
+                    }
+                })));
+            }).padTop(8f).left();
         };
         fill[0].run();
         dialog.addCloseButton();
@@ -679,6 +693,96 @@ public class QuickSchemFrag extends Table{
 
     private void saveData(){
         dataDirectory.child(file).writeString(json.prettyPrint(tabs));
+    }
+
+    private static final String zipJson = "quickschems.json", zipSchemDir = "schematics/";
+
+    /** FD's addition: quickschems.json and schematics/<name>.msch for every schematic in the slots. */
+    private void exportZip(Fi out) throws java.io.IOException{
+        ObjectSet<String> names = new ObjectSet<>();
+        for(QuickTab tab : tabs) for(QuickSlot slot : tab.slots){
+            if(slot != null && slot.schemName != null && !slot.schemName.isEmpty()) names.add(slot.schemName);
+        }
+
+        try(java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out.write(false))){
+            zip.putNextEntry(new java.util.zip.ZipEntry(zipJson));
+            zip.write(json.prettyPrint(tabs).getBytes(Strings.utf8));
+            zip.closeEntry();
+
+            ObjectSet<String> usedFiles = new ObjectSet<>();
+            int missing = 0;
+            for(String name : names){
+                Schematic schem = schematics.all().find(s -> s.name().equals(name));
+                if(schem == null){
+                    missing++;
+                    continue;
+                }
+                // file names can match after sanitizing
+                String base = Strings.sanitizeFilename(name), fname = base;
+                for(int i = 1; !usedFiles.add(fname); i++) fname = base + "_" + i;
+
+                // Schematics.write closes the stream
+                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                Schematics.write(schem, bytes, true);
+                zip.putNextEntry(new java.util.zip.ZipEntry(zipSchemDir + fname + "." + schematicExtension));
+                zip.write(bytes.toByteArray());
+                zip.closeEntry();
+            }
+
+            int exported = names.size - missing, miss = missing;
+            app.post(() -> ui.showInfoFade(bundle.format("gl.ui.qs.exported", tabs.size, exported, miss)));
+        }
+    }
+
+    /** A zip from {@link #exportZip} or a bare quickschems.json. Schematics with a name that is already taken are skipped. */
+    private void importFile(Fi in) throws java.io.IOException{
+        String jsonText = null;
+        int added = 0, skipped = 0;
+
+        if(in.extEquals("json")){
+            jsonText = in.readString();
+        }else{
+            try(java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(in.read())){
+                java.util.zip.ZipEntry entry;
+                while((entry = zip.getNextEntry()) != null){
+                    if(entry.isDirectory()) continue;
+                    String name = entry.getName();
+                    byte[] data = zip.readAllBytes();
+
+                    if(name.equals(zipJson)){
+                        jsonText = new String(data, Strings.utf8);
+                    }else if(name.startsWith(zipSchemDir) && name.endsWith("." + schematicExtension)){
+                        Schematic schem = Schematics.read(new java.io.ByteArrayInputStream(data));
+                        if(!schem.tags.containsKey("name")) schem.tags.put("name", new Fi(name).nameWithoutExtension());
+                        String schemName = schem.name();
+                        if(schematics.all().contains(s -> s.name().equals(schemName))){
+                            skipped++;
+                        }else{
+                            schematics.add(schem);
+                            added++;
+                        }
+                    }
+                }
+            }
+        }
+
+        if(jsonText == null){
+            ui.showInfoFade(bundle.get("gl.ui.qs.importnone"));
+            return;
+        }
+
+        Seq<QuickTab> loaded = json.fromJson(Seq.class, QuickTab.class, jsonText);
+        if(loaded != null) loaded.removeAll(t -> t == null);
+        if(loaded == null || loaded.isEmpty()){
+            ui.showInfoFade(bundle.get("gl.ui.qs.importnone"));
+            return;
+        }
+        for(QuickTab tab : loaded) tab.validate();
+        tabs = loaded;
+        currentTab = 0;
+        saveData();
+        rebuild();
+        ui.showInfoFade(bundle.format("gl.ui.qs.imported", tabs.size, added, skipped));
     }
 
     // endregion

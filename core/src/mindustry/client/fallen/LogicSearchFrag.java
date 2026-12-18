@@ -2,6 +2,7 @@ package mindustry.client.fallen;
 
 import arc.*;
 import arc.graphics.*;
+import arc.input.*;
 import arc.scene.*;
 import arc.scene.event.*;
 import arc.scene.ui.*;
@@ -35,6 +36,7 @@ public class LogicSearchFrag extends Table {
                 }).growX().pad(8).get();
                 searchField.setMessageText(arc.Core.bundle.get("gl.ui.logicsearch.2"));
                 searchField.setMaxLength(100);
+                searchField.keyDown(KeyCode.enter, this::runSearch);
 
                 main.row();
 

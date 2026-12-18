@@ -9,6 +9,7 @@ import arc.input.KeyCode;
 import arc.math.Mathf;
 
 import arc.math.geom.Vec2;
+import arc.math.geom.Rect;
 import arc.scene.*;
 import arc.scene.style.*;
 import arc.scene.event.InputEvent;
@@ -34,6 +35,9 @@ import mindustry.client.navigation.Navigation;
 import mindustry.client.navigation.RepairPath;
 import mindustry.client.utils.AutoTransfer;
 import mindustry.client.utils.BuilderAssist;
+import mindustry.client.morj.TransportScan;
+import mindustry.ui.dialogs.BaseDialog;
+import mindustry.world.blocks.defense.OverdriveProjector;
 import mindustry.content.*;
 import mindustry.ctype.*;
 import mindustry.core.NetClient;
@@ -75,6 +79,8 @@ public class PanelFragment extends Table{
     private float brokenFade = 0f;
     public static int max_length = 146;
     private final IntMap<EffState> effStorage = new IntMap<>();
+    private float lastEffPrune = 0f;
+    private static final Rect viewRect = new Rect();
 
 
     private boolean eneblemining = false;
@@ -90,9 +96,6 @@ public class PanelFragment extends Table{
     public static boolean forcesavelogs = false;
     public static boolean rtvWaveKey = false;
     public static boolean rtvKey = false;
-    /** GL: run "!fixpower c" by itself once a minute (right click on the power grids button). */
-    public static boolean autoFixPower = false;
-    private static final Interval fixPowerTimer = new Interval();
 
     private static final GlyphLayout layout = new GlyphLayout();
     private static final StringBuilder sb = new StringBuilder();
@@ -123,7 +126,9 @@ public class PanelFragment extends Table{
             if(!Vars.state.isMenu()) {
 //                FDAutoFill.update();
                 CustomBuildLogic.update();
-                if(autoFixPower && state.isGame() && fixPowerTimer.get(60f * 60f)) fixPowerQuiet();
+                BaseAlert.update();
+                // the logistics counters only run while they are shown
+                ThroughputTracker.enabled = viewEfficiency && EfficiencyFilter.logisticsNeeded();
             }
         });
 
@@ -133,6 +138,8 @@ public class PanelFragment extends Table{
                 drawUnits();
                 FDAutoShoot.drawTarget();
                 FDAutoShoot.drawUnitAim();
+                TransportScan.draw();
+                BaseAlert.draw();
                 FDAutoShoot.update();
             }
         });
@@ -187,6 +194,11 @@ public class PanelFragment extends Table{
         mindustry.client.fallen.ActivityLogger.init();
         MinersFDAI.init();
         BuilderAssist.init();
+        UnitCommandQueue.init();
+        PowerFixer.init();
+        ThroughputTracker.init();
+        AutoMega.init();
+        AutoDrillPlacer.init();
         AntiAttemPatcher.load();
         Log.info("Start init");
     }
@@ -205,7 +217,7 @@ public class PanelFragment extends Table{
         attachTimer.reset(0, 20f);
         parent.fill(full -> {
             fdpanel = full;
-            full.top().left().visible(() -> ui.hudfrag.shown);
+            full.top().left().visible(() -> ui.hudfrag.shown && !settings.getBool("fdpanel-hidden", false));
             Cell<Table> rootCell = full.table(Tex.buttonEdge4, root -> {
                 root.margin(6f, 6f, 8f, 8f);
                 root.defaults().growX();
@@ -382,8 +394,14 @@ public class PanelFragment extends Table{
             toggle(Icon.effect, "fdpanel.unitseffects", () -> viewunitseffects, () -> viewunitseffects = !viewunitseffects),
             toggle(icon(Blocks.groundFactory), "fdpanel.unitsprogress", () -> viewprogressunit, () -> viewprogressunit = !viewprogressunit),
             toggle(Icon.crafting, "fdpanel.buildprogress", () -> viewprogresbuild, () -> viewprogresbuild = !viewprogresbuild),
-            toggle(Icon.chartBar, "fdpanel.efficiency", () -> viewEfficiency, () -> viewEfficiency = !viewEfficiency),
+            withSettings(toggle(Icon.chartBar, "fdpanel.efficiency", () -> viewEfficiency, () -> {
+                viewEfficiency = !viewEfficiency;
+                if(!viewEfficiency) effStorage.clear();
+            }), EfficiencyFilter::show),
             settingToggle(Icon.chartAlt, "fdpanel.prodanal", "prod-anal"),
+            settingToggle(Icon.zoom, "fdpanel.transportscan", "transportscan"),
+            withSettings(settingToggle(Icon.warning, "fdpanel.basealert", "basealert"), BaseAlert::showSettings),
+            withSettings(toggle(Icon.image, "fdpanel.cameraview", CameraViewFrag::shown, CameraViewFrag::toggle), CameraViewFrag::showSettings),
             settingToggle(Icon.eyeOff, "fdpanel.smarttransparency", "smarttransparency"),
             // GL: a phone has no "reset camera" key, so a locked camera could not be released at all
             action(Icon.cancel, "fdpanel.unfollow", HudFragment::stopFollowing)
@@ -410,30 +428,32 @@ public class PanelFragment extends Table{
             settingToggle(new SlashTextureRegionDrawable(Icon.units.getRegion(), Color.white), "fdpanel.ignoreunit", "ignoreunit"),
             settingToggle(new SlashTextureRegionDrawable(Blocks.mender.uiIcon, Color.white), "fdpanel.ignoreheal", "ignoreheal"),
             toggle(Icon.zoom, "fdpanel.aim", () -> FDAutoShoot.viewUnitAim, () -> FDAutoShoot.viewUnitAim = !FDAutoShoot.viewUnitAim),
-            action(icon(UnitTypes.mega), "fdpanel.mega", () ->
-                ClientVars.clientCommandHandler.handleMessage("!uc " + UnitTypes.mega.localizedName, player))
+            autoAction(icon(UnitTypes.mega), "fdpanel.mega", () ->
+                ClientVars.clientCommandHandler.handleMessage("!uc " + UnitTypes.mega.localizedName, player), () -> AutoMega.enabled, AutoMega::toggle),
+            withSettings(action(icon(Blocks.ripple), "fdpanel.ripplesiege", RippleSiegePlacer::start), RippleSiegePlacer::showSettings)
         );
     }
 
     private void buildAuto(Table root){
         header(root, "fdpanel.tab.auto");
         iconGrid(root,
-            toggle(Icon.upload, "fdpanel.autotransfer", () -> settings.getBool("autotransfer"), () -> {
-                AutoTransfer.enabled = !AutoTransfer.enabled;
-                settings.put("autotransfer", !settings.getBool("autotransfer"));
-                new Toast(1).add(bundle.get("client.autotransfer") + ": " + bundle.get(AutoTransfer.enabled ? "mod.enabled" : "mod.disabled"));
-            }),
+            withSettings(toggle(Icon.upload, "fdpanel.autotransfer", () -> settings.getBool("autotransfer"), PanelFragment::toggleAutoTransfer), PanelFragment::showAutoTransferSettings),
             transferTarget(Blocks.duo, "fdpanel.target.turrets", "autotransfer-t-turrets", AutoTransfer.Settings::setTargetTurrets),
             transferTarget(Blocks.siliconSmelter, "fdpanel.target.prod", "autotransfer-t-prod", AutoTransfer.Settings::setTargetProduction),
             transferTarget(Blocks.groundFactory, "fdpanel.target.units", "autotransfer-t-units", AutoTransfer.Settings::setTargetUnitFactories),
             transferTarget(Blocks.additiveReconstructor, "fdpanel.target.recons", "autotransfer-t-recons", AutoTransfer.Settings::setTargetReconstructors),
-            autoAction(Icon.power, "fdpanel.fixpower", PanelFragment::fixPower, () -> autoFixPower, () -> {
-                autoFixPower = !autoFixPower;
-                fixPowerTimer.reset(0, 0f); // the first automatic run waits a full minute
+            transferTarget(Blocks.combustionGenerator, "fdpanel.target.gens", "autotransfer-t-gens", AutoTransfer.Settings::setTargetGenerators),
+            // FD's power fixer: only grids short of power get linked to grids with a surplus, nothing is unlinked
+            autoAction(Icon.power, "fdpanel.fixpower", PowerFixer::runOnce, () -> PowerFixer.continuous, PowerFixer::toggleContinuous),
+            withSettings(toggle(icon(Blocks.mechanicalDrill), "fdpanel.autodrill", AutoDrillPlacer::active, AutoDrillPlacer::toggle), AutoDrillPlacer::showSettings),
+            withSettings(toggle(Icon.hammer, "fdpanel.unitautobuild", () -> UnitSchemBuilder.autoMode, UnitSchemBuilder::toggleAutoMode), UnitSchemBuilder::showSettings),
+            toggle(Icon.move, "fdpanel.mobilemovement", () -> DesktopInput.mobileMode, () -> {
+                DesktopInput.mobileMode = !DesktopInput.mobileMode;
+                settings.put("mobilemovement", DesktopInput.mobileMode);
             }),
             withSettings(toggle(icon(UnitTypes.nova), "fdpanel.novaassist", () -> BuilderAssist.enabled, BuilderAssist::toggle), BuilderAssist::showSettings),
             action(Icon.logic, "fdpanel.fixcode", () -> ClientVars.clientCommandHandler.handleMessage("!fixcode r", player)),
-            settingToggle(Icon.eraser, "fdpanel.schemcleanup", "placeSchematicWithCleanup"),
+            withSettings(settingToggle(Icon.eraser, "fdpanel.schemcleanup", "placeSchematicWithCleanup"), CustomBuildLogic::showProtectedBlocksDialog),
             settingToggle(icon(Blocks.itemBridge), "fdpanel.plastbridges", "plastbridges"),
             withSettings(toggle(icon(UnitTypes.poly), "fdpanel.polyai", () -> polyAiMode, () -> {
                 polyAiMode = !polyAiMode;
@@ -457,13 +477,64 @@ public class PanelFragment extends Table{
         );
     }
 
-    private static void fixPower(){
-        ClientVars.clientCommandHandler.handleMessage("!fixpower c", player);
+    /**
+     * Toggles auto transfer by the setting, not the flag: MinePath and pvp on io switch the flag off for a while,
+     * and flipping the flag then would turn auto transfer on instead of off.
+     */
+    public static void toggleAutoTransfer(){
+        boolean val = !settings.getBool("autotransfer");
+        settings.put("autotransfer", val);
+        AutoTransfer.enabled = val && !(state.rules.pvp && mindustry.client.utils.Server.io.b());
+        new Toast(1).add(bundle.get("client.autotransfer") + ": " + bundle.get(AutoTransfer.enabled ? "mod.enabled" : "mod.disabled"));
     }
 
-    /** The automatic run: silent when there is nothing to connect; every fifth run (5 minutes) also removes extra links. */
-    private static void fixPowerQuiet(){
-        ClientVars.clientCommandHandler.handleMessage("!fixpower c q", player);
+    /** FD's addition: the auto transfer settings in one window, made anew each time because the panel buttons change them too. */
+    private static void showAutoTransferSettings(){
+        BaseDialog dialog = new BaseDialog("@client.fdtrash.autotransfer");
+        dialog.addCloseButton();
+        dialog.cont.table(t -> {
+            t.defaults().left().pad(4);
+            t.check("@client.fdtrash.at.enabled", settings.getBool("autotransfer", false), b -> toggleAutoTransfer()).row();
+            autotransferCheck(t, "@client.fdtrash.at.fromcores", "autotransfer-fromcores", true, AutoTransfer.Settings::setFromCores);
+            autotransferCheck(t, "@client.fdtrash.at.fromcontainers", "autotransfer-fromcontainers", true, AutoTransfer.Settings::setFromContainers);
+            autotransferSlider(t, "@client.fdtrash.at.mincore", 5000, settings.getInt("autotransfer-mincoreitems", 10), "", v -> {
+                settings.put("autotransfer-mincoreitems", (int)v);
+                AutoTransfer.Settings.setMinCoreItems((int)v);
+            });
+            autotransferSlider(t, "@client.fdtrash.at.delay", 500, settings.getFloat("autotransfer-transferdelay", 60f), " " + bundle.get("gl.ui.ticks"), v -> {
+                settings.put("autotransfer-transferdelay", v);
+                AutoTransfer.Settings.setDelay(v);
+            });
+            t.add("@client.fdtrash.autotransfer.filters").padTop(5).row();
+            autotransferCheck(t, "@client.fdtrash.at.t_turrets", "autotransfer-t-turrets", false, AutoTransfer.Settings::setTargetTurrets);
+            autotransferCheck(t, "@client.fdtrash.at.t_prod", "autotransfer-t-prod", false, AutoTransfer.Settings::setTargetProduction);
+            autotransferCheck(t, "@client.fdtrash.at.t_units", "autotransfer-t-units", false, AutoTransfer.Settings::setTargetUnitFactories);
+            autotransferCheck(t, "@client.fdtrash.at.t_recons", "autotransfer-t-recons", false, AutoTransfer.Settings::setTargetReconstructors);
+            autotransferCheck(t, "@client.fdtrash.at.t_gens", "autotransfer-t-gens", false, AutoTransfer.Settings::setTargetGenerators);
+        });
+        dialog.show();
+    }
+
+    private static void autotransferCheck(Table t, String name, String setting, boolean def, Boolc apply){
+        t.check(name, settings.getBool(setting, def), b -> {
+            settings.put(setting, b);
+            apply.get(b);
+        }).row();
+    }
+
+    private static void autotransferSlider(Table t, String name, float max, float current, String unit, Floatc apply){
+        t.table(s -> {
+            s.add(name).minWidth(180).left();
+            Slider slider = new Slider(0, max, 1, false);
+            slider.setValue(current);
+            Label label = new Label((int)current + unit, Styles.outlineLabel);
+            slider.changed(() -> {
+                apply.get(slider.getValue());
+                label.setText((int)slider.getValue() + unit);
+            });
+            s.add(slider).width(250).padLeft(10);
+            s.add(label).width(60).padLeft(10);
+        }).row();
     }
 
     // region panel widgets
@@ -1213,39 +1284,57 @@ public class PanelFragment extends Table{
         float currentValue = 0;
         float startTime = 0;
         float lastUpdate = 0;
+
+        /** Начать окно заново, взяв текущую эффективность как стартовую оценку. */
+        void reset(float now, float points){
+            prevValue = points;
+            currentValue = 0;
+            startTime = now;
+            lastUpdate = now;
+        }
     }
 
     private float getSmoothEfficiency(Building build) {
-        float timerSeconds = 10f; // Уменьшим окно до 10 сек для отзывчивости
-        float windowTicks = timerSeconds * 60f;
+        float windowTicks = ThroughputTracker.window() * 60f; // время замера из настроек эффективности
         float now = Time.time;
+
+        // Эффективность умножаем на скорость времени (Overdrive).
+        // Сам ускоритель не ускоряет себя, для него важно только, работает ли он.
+        float points = build instanceof OverdriveProjector.OverdriveBuild ? build.efficiency : build.efficiency * build.timeScale();
+
+        // Раз в 10 сек выкидываем записи о снесённых/давно не видимых постройках, иначе карта только растёт
+        if(now - lastEffPrune > windowTicks){
+            lastEffPrune = now;
+            var it = effStorage.entries();
+            while(it.hasNext()){
+                if(now - it.next().value.lastUpdate > windowTicks) it.remove();
+            }
+        }
 
         EffState state = effStorage.get(build.id);
 
         if (state == null) {
             state = new EffState();
-            state.startTime = now;
-            state.lastUpdate = now;
+            state.reset(now, points);
             effStorage.put(build.id, state);
-            return 0;
+            return points;
         }
 
         float passedTime = now - state.lastUpdate;
-        float elapsedSinceStart = now - state.startTime;
 
-        if (elapsedSinceStart > windowTicks) {
-            state.prevValue = state.currentValue / windowTicks;
-            state.currentValue = 0;
-            state.startTime = now;
+        // Постройка была за экраном (не опрашивалась) - иначе весь пропуск засчитался бы по текущему
+        // значению и дал бы скачок на сотни процентов
+        if(passedTime > 30f){
+            state.reset(now, points);
+            return points;
         }
 
-        // ГЛАВНОЕ ИЗМЕНЕНИЕ: эффективность умножаем на скорость времени (Overdrive)
-        // Для ускорителей берем просто их рабочее состояние
-        float points = build.efficiency * build.timeScale();
-
-        // Если это сам ускоритель, его timeScale всегда 1, но нам важно, работает ли он
-        if(build instanceof mindustry.world.blocks.defense.OverdriveProjector.OverdriveBuild) {
-            points = build.efficiency;
+        float elapsedSinceStart = now - state.startTime;
+        if (elapsedSinceStart > windowTicks) {
+            state.prevValue = state.currentValue / elapsedSinceStart;
+            state.currentValue = 0;
+            state.startTime = now;
+            elapsedSinceStart = 0;
         }
 
         state.currentValue += passedTime * points;
@@ -1254,49 +1343,64 @@ public class PanelFragment extends Table{
         float measurement = Math.min(1f, elapsedSinceStart / windowTicks);
         return (state.currentValue / windowTicks) + (state.prevValue * (1f - measurement));
     }
+
     public static void initTypes() {
-        // Используем select вместо filter
-        sortedUnitTypes = Vars.content.units().copy()
-                .select(u -> !u.internal)
-                .select(u -> !u.hidden)
+        sortedUnitTypes = content.units().copy()
+                .select(u -> !u.internal && !u.hidden)
                 .sort(u -> u.health);
     }
 
+    private static void updatemineitems() { //Выбор руд
+        itemtomine.clear();
 
-    private void updatemineitems() { //Выбор руд
-        if (player == null || player.unit() == null) return;
+        // Юниты Эрекира не копают серпуловские руды
+        UnitType type = player.unit() == null ? null : player.unit().type;
+        boolean erekirUnit = type == UnitTypes.evoke || type == UnitTypes.incite || type == UnitTypes.emanate;
 
-        if (minecopper){if(!itemtomine.contains(Items.copper)) itemtomine.add(Items.copper);} else {if(itemtomine.contains(Items.copper)){itemtomine.remove(Items.copper);}}
-        if (minelead){if(!itemtomine.contains(Items.lead)) itemtomine.add(Items.lead);} else {if(itemtomine.contains(Items.lead)){itemtomine.remove(Items.lead);}}
-        if (minesand){if(!itemtomine.contains(Items.sand)) itemtomine.add(Items.sand);} else {if(itemtomine.contains(Items.sand)){itemtomine.remove(Items.sand);}}
-        if (minecoal){if(!itemtomine.contains(Items.coal)) itemtomine.add(Items.coal);} else {if(itemtomine.contains(Items.coal)){itemtomine.remove(Items.coal);}}
-        if (minescrap){if(!itemtomine.contains(Items.scrap)) itemtomine.add(Items.scrap);} else {if(itemtomine.contains(Items.scrap)){itemtomine.remove(Items.scrap);}}
-        if (minetitan){if(!itemtomine.contains(Items.titanium)) itemtomine.add(Items.titanium);} else {if(itemtomine.contains(Items.titanium)){itemtomine.remove(Items.titanium);}}
-        if (mineBerylliumwall){if(!itemtomine.contains(Items.beryllium)) itemtomine.add(Items.beryllium);} else {if(itemtomine.contains(Items.beryllium)){itemtomine.remove(Items.beryllium);}}
-        if (mineGraphiticwall){if(!itemtomine.contains(Items.graphite)) itemtomine.add(Items.graphite);} else {if(itemtomine.contains(Items.graphite)){itemtomine.remove(Items.graphite);}}
-
-        if((player.unit().type == UnitTypes.evoke)||(player.unit().type == UnitTypes.incite)||(player.unit().type == UnitTypes.emanate)){
-            if(itemtomine.contains(Items.copper)){itemtomine.remove(Items.copper);}
-            if(itemtomine.contains(Items.lead)){itemtomine.remove(Items.lead);}
-            if(itemtomine.contains(Items.sand)){itemtomine.remove(Items.sand);}
-            if(itemtomine.contains(Items.coal)){itemtomine.remove(Items.coal);}
-            if(itemtomine.contains(Items.scrap)){itemtomine.remove(Items.scrap);}
-            if(itemtomine.contains(Items.titanium)){itemtomine.remove(Items.titanium);}
+        if(!erekirUnit){
+            if(minecopper) itemtomine.add(Items.copper);
+            if(minelead) itemtomine.add(Items.lead);
+            if(minesand) itemtomine.add(Items.sand);
+            if(minecoal) itemtomine.add(Items.coal);
+            if(minescrap) itemtomine.add(Items.scrap);
+            if(minetitan) itemtomine.add(Items.titanium);
         }
-
+        if(mineBerylliumwall) itemtomine.add(Items.beryllium);
+        if(mineGraphiticwall) itemtomine.add(Items.graphite);
     }
+
+    /** Готовит общий шрифт для подписей в мире; вызывающий обязан вызвать {@link #endWorldText}. */
+    private static Font beginWorldText(){
+        Font font = Fonts.outline;
+        font.setUseIntegerPositions(false);
+        font.getData().setScale(0.25f / Scl.scl(1.0f));
+        font.setColor(Color.white);
+        return font;
+    }
+
+    /** Возвращает общий UI-шрифт в исходное состояние, иначе цвет/масштаб "протекают" в интерфейс. */
+    private static void endWorldText(Font font, boolean ints){
+        font.setUseIntegerPositions(ints);
+        font.getData().setScale(1f);
+        font.setColor(Color.white);
+        Draw.reset();
+    }
+
+    /** Видимая область камеры с запасом, в мировых координатах. */
+    private static Rect viewBounds(){
+        return Core.camera.bounds(viewRect).grow(tilesize * 4f);
+    }
+
     private void drawBuildings() {
         if (!viewprogressunit && !viewprogresbuild && !viewEfficiency) return;
 
-        float fontScale = 0.25f / Scl.scl(1.0f);
-        Font font = Fonts.outline;
-
-        font.setUseIntegerPositions(false);
-        font.getData().setScale(fontScale);
-        font.setColor(Color.white);
+        int effMin = settings.getInt("eff-min", 0), effMax = settings.getInt("eff-max", 100), iconPos = settings.getInt("eff-iconpos", 0);
+        Rect view = viewBounds();
+        boolean ints = Fonts.outline.usesIntegerPositions();
+        Font font = beginWorldText();
 
         for(Building bui : Groups.build) {
-            if(!bui.within(Core.camera.position, Core.graphics.getWidth() / 1.5f)) continue;
+            if(!view.contains(bui.x, bui.y)) continue;
 
             if (viewprogressunit) {             // --- ЛОГИКА ФАБРИК ---
                 float prog = 0;
@@ -1307,84 +1411,97 @@ public class PanelFragment extends Table{
                 }
 
                 if (prog > 0.0001f) {
-                    drawBarAndText(bui.x, bui.y, bui.block.size * 4, bui.team.color, prog, true, font);
+                    tmpCol.set(Pal.darkerGray);
+                    drawBarAndText(bui.x, bui.y + bui.block.size * 4 + 2, bui.block.size * 4, bui.team.color, prog, font);
                 }
             }
 
             if (viewprogresbuild && bui instanceof ConstructBuild entity) {        // --- ЛОГИКА СТРОИТЕЛЬСТВА  ---
                 float prog = entity.progress;
                 if (prog > 0.0001f && prog < 1f) {
-                    drawTextOnly(bui.x, bui.y, prog, font);
+                    drawText(bui.x, bui.y, prog, Color.white, font);
                 }
             }
 
             if (viewEfficiency) {
-                boolean isProducer = bui.block.category == Category.production ||
-                        bui.block.category == Category.crafting ||
-                        bui.block.category == Category.units ||
-                        bui instanceof mindustry.world.blocks.distribution.MassDriver.MassDriverBuild  ||
-                        bui instanceof mindustry.world.blocks.production.Pump.PumpBuild  ||
-                        bui instanceof mindustry.world.blocks.defense.OverdriveProjector.OverdriveBuild  ||
-                        bui instanceof mindustry.world.blocks.power.PowerGenerator.GeneratorBuild;
-
-                if (isProducer) {
-                    float smoothEff = getSmoothEfficiency(bui);
-
-                    if (smoothEff >= 0f) {
-                        // Расчет цвета:
-                        if (smoothEff < 0.5f) tmpCol.set(Color.red).lerp(Color.orange, smoothEff * 2f);
-                        else if (smoothEff <= 1.02f) tmpCol.set(Color.orange).lerp(Color.green, (smoothEff - 0.5f) * 2f);
-                        else tmpCol.set(Color.green).lerp(Color.cyan, Math.min(1f, (smoothEff - 1f) / 1.5f)); // Голубой для > 100%
-
-                        Draw.z(Layer.darkness + 1);
-                        sb.setLength(0);
-
-                        // Если эффективность > 100%, подсвечиваем это
-                        int val = Math.round(smoothEff * 100);
-                        sb.append(val).append("%");
-
-                        layout.setText(font, sb);
-                        font.setColor(tmpCol);
-
-                        // Отрисовка в центре блока
-                        font.draw(sb, bui.x - layout.width / 2, bui.y + layout.height / 2);
-                    }
-                }
+                EfficiencyFilter.Row row = EfficiencyFilter.Row.of(bui);
+                if (row != null) drawEfficiency(bui, row, effMin, effMax, iconPos, font);
             }
         }
 
-        font.getData().setScale(1f);
-        Draw.reset();
+        endWorldText(font, ints);
+    }
+
+    /** Процент и значок проблемы над блоком - по матрице EfficiencyFilter. */
+    private void drawEfficiency(Building bui, EfficiencyFilter.Row row, int effMin, int effMax, int iconPos, Font font){
+        boolean textDrawn = false;
+
+        if (EfficiencyFilter.on(row, EfficiencyFilter.Col.pct)) {
+            float value = -1f;
+            if (row.logistics) {
+                // доля от максимальной пропускной способности; пустые не подписываем, иначе всё в "0%",
+                // но забитые подписываем - это и есть затор
+                float max = ThroughputTracker.maxRate(bui), rate = ThroughputTracker.rate(bui);
+                if (max > 0f && (rate > 0f || ThroughputTracker.jammed(bui))) value = rate / max;
+            } else {
+                value = getSmoothEfficiency(bui);
+            }
+
+            // пороги отображения; верхний 100 значит "без ограничения", чтобы не прятать разгон ускорителем
+            int pct = Math.round(value * 100);
+            if (value >= 0f && pct >= effMin && (effMax >= 100 || pct <= effMax)) {
+                if (value < 0.5f) tmpCol.set(Color.red).lerp(Color.orange, value * 2f);
+                else if (value <= 1.02f) tmpCol.set(Color.orange).lerp(Color.green, (value - 0.5f) * 2f);
+                else tmpCol.set(Color.green).lerp(Color.cyan, Math.min(1f, (value - 1f) / 1.5f)); // Голубой для > 100%
+
+                drawText(bui.x, bui.y, value, tmpCol, font);
+                textDrawn = true;
+            }
+        }
+
+        EfficiencyFilter.Col problem = EfficiencyFilter.problem(bui, row);
+        if (problem != null && EfficiencyFilter.on(row, problem)) {
+            // размер как у ромбика статуса по F6 (BuildingComp.drawStatus): 5 у блоков от 2x2, 3.2 у 1x1
+            float s = bui.block.size > 1 ? 5f : 3.2f, x, y = bui.y;
+            if (bui.block.size >= 2 && iconPos > 0) {
+                // у больших блоков - в выбранном углу: 1 слева снизу, 2 справа снизу, 3 слева сверху, 4 справа сверху
+                float offset = bui.block.size * tilesize / 2f - s / 2f - 1f;
+                x = bui.x + (iconPos % 2 == 0 ? offset : -offset);
+                y = bui.y + (iconPos >= 3 ? offset : -offset);
+            } else {
+                // справа от процента (layout ещё хранит размеры подписи), а без процента - по центру блока
+                x = textDrawn ? bui.x + layout.width / 2f + s / 2f + 0.5f : bui.x;
+            }
+            Draw.z(Layer.darkness + 1);
+            Draw.color(problem.color());
+            Draw.rect(problem.icon().getRegion(), x, y, s, s);
+            Draw.reset();
+        }
     }
 
     private void drawUnits() {
         if (!viewunitshealth && !viewunitseffects) return;
 
-        brokenFade = Mathf.lerpDelta(brokenFade, 1f, 0.1f);
-
-        float fontScale = 0.25f / Scl.scl(1.0f);
-        Font font = Fonts.outline;
-
-        font.setUseIntegerPositions(false);
-        font.getData().setScale(fontScale);
+        Rect view = viewBounds();
+        boolean ints = Fonts.outline.usesIntegerPositions();
+        Font font = beginWorldText();
 
         for(Unit unit : Groups.unit) {
-            if(!unit.isAdded() || !unit.within(Core.camera.position, Core.graphics.getWidth() / 1.5f)) continue;
+            if(!view.contains(unit.x, unit.y)) continue;
 
             if (viewunitshealth && unit.health < unit.maxHealth) {
                 float prog = unit.health / unit.maxHealth;
                 if (prog > 0.0001f) {
                     tmpCol.set(Color.white).lerp(Color.black, 1f - prog);
-
-                    drawBarAndText(unit.x, unit.y - (unit.hitSize * 3) + (unit.hitSize + 2), unit.hitSize, unit.team.color, prog, false, font);
+                    drawBarAndText(unit.x, unit.y - unit.hitSize + 4, unit.hitSize, unit.team.color, prog, font);
                 }
             }
             if (viewunitseffects) {
-                Draw.alpha(0.90f * brokenFade);
-                tempBits.clear();
                 Bits applied = unit.statusBits();
 
                 if(applied != null && !applied.isEmpty()){
+                    Draw.z(Layer.darkness + 1);
+                    Draw.alpha(0.9f);
                     int i = 0;
                     for(StatusEffect effect : content.statusEffects()){
                         if(applied.get(effect.id) && !effect.isHidden()){
@@ -1392,49 +1509,37 @@ public class PanelFragment extends Table{
                             i++;
                         }
                     }
+                    Draw.color();
                 }
             }
         }
 
-        font.getData().setScale(1f);
-        Draw.reset();
+        endWorldText(font, ints);
     }
 
-    private void drawBarAndText(float x, float y, float width, Color teamColor, float prog, boolean isFactory, Font font) {
-        float yOffset = isFactory ? width + 2 : width + 2; // В оригинале было (hw + 2)
-
+    /** Полоска прогресса шириной 2*halfWidth на высоте y; фон полоски - tmpCol. */
+    private void drawBarAndText(float x, float y, float halfWidth, Color teamColor, float prog, Font font) {
         Draw.z(Layer.darkness + 1);
 
-        if(isFactory){
-            Draw.color(Pal.darkerGray);
-        } else {
-            Draw.color(tmpCol);
-        }
-
+        Draw.color(tmpCol);
         Lines.stroke(4);
-        Lines.line(x - width, y + yOffset, x - width + width * 2, y + yOffset);
+        Lines.line(x - halfWidth, y, x + halfWidth, y);
 
         Draw.color(teamColor);
         Lines.stroke(2);
-        Lines.line(x - width, y + yOffset, x - width + width * 2 * prog, y + yOffset);
+        Lines.line(x - halfWidth, y, x - halfWidth + halfWidth * 2 * prog, y);
 
-        sb.setLength(0);
-        sb.append((int)(prog * 100)).append("%");
-
-        layout.setText(font, sb);
-        font.setColor(Color.white);
-        font.draw(sb, x - layout.width / 2, y + yOffset + layout.height / 2 + 6);
-        Draw.reset();
+        drawText(x, y + 6, prog, Color.white, font);
     }
 
-    private void drawTextOnly(float x, float y, float prog, Font font) {
+    private void drawText(float x, float y, float prog, Color color, Font font) {
         Draw.z(Layer.darkness + 1);
 
         sb.setLength(0);
-        sb.append((int)(prog * 100)).append("%");
+        sb.append(Math.round(prog * 100)).append("%");
 
         layout.setText(font, sb);
-        font.setColor(Color.white);
+        font.setColor(color);
         font.draw(sb, x - layout.width / 2, y + layout.height / 2);
 
         Draw.reset();

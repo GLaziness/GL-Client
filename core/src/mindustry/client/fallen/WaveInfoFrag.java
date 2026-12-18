@@ -19,7 +19,6 @@ import mindustry.ui.*;
 import mindustry.client.Spectate;
 import mindustry.content.StatusEffects;
 
-import static arc.Core.scene;
 import static mindustry.Vars.*;
 
 public class WaveInfoFrag extends Table {
@@ -31,7 +30,10 @@ public class WaveInfoFrag extends Table {
     private float lastX = 0, lastY = 0;
     private boolean centered = false;
     public enum DisplayMode { MIN, STD, DET }
-    private DisplayMode displayMode = DisplayMode.values()[Core.settings.getInt("wavefrag-mode", 1)];
+    private DisplayMode displayMode = DisplayMode.values()[Mathf.clamp(Core.settings.getInt("wavefrag-mode", 1), 0, DisplayMode.values().length - 1)];
+    /** Высота шапки окна (кнопки + разделитель): остальное отдаётся под прокручиваемый список. */
+    private static final float headerHeight = 50f;
+    private Cell<ScrollPane> paneCell;
 
     public void build(Group parent) {
         parent.addChild(this);
@@ -42,6 +44,7 @@ public class WaveInfoFrag extends Table {
         if(w < 50f) w = 300f;
         if(h < 50f) h = 400f;
         setSize(w, h);
+        float paneMaxHeight = h - headerHeight;
 
         Events.on(EventType.WaveEvent.class, e -> rebuild());
 
@@ -85,16 +88,12 @@ public class WaveInfoFrag extends Table {
             main.image().growX().height(2f).color(Pal.accent);
             main.row();
 
-            main.pane(p -> {
+            paneCell = main.pane(p -> {
                 p.top();
                 p.add(contenttab).growX().top();
                 container = contenttab;
                 rebuild();
-            }).growX().top().update(pane -> {
-                if(scene.getScrollFocus() == pane && !Core.input.shift()){
-                    scene.setScrollFocus(null);
-                }
-            });
+            }).growX().top().maxHeight(paneMaxHeight).update(HoverScroll::update);
         }).growX().top();
 
         update(() -> {
@@ -121,6 +120,10 @@ public class WaveInfoFrag extends Table {
         if(w < 50f) w = 300f;
         if(h < 50f) h = 400f;
         setSize(w, h);
+        if(paneCell != null){
+            paneCell.maxHeight(h - headerHeight);
+            invalidateHierarchy();
+        }
     }
     public void resetPos(){
         setPosition(Core.graphics.getWidth() / 2f, 150f, Align.bottom);
@@ -166,6 +169,7 @@ public class WaveInfoFrag extends Table {
                         sb.append("\n");
                     }
                     Core.app.setClipboardText(sb.toString());
+                    ui.showInfoFade("@copied");
                 });
 
                 // Заголовок волны с барами ХП/щита
@@ -337,8 +341,6 @@ public class WaveInfoFrag extends Table {
                         }
                     }
                 }).growX().padTop(1f);
-
-// ... остальной код ...
             }).growX().pad(0f).row();
         }
     }
@@ -358,12 +360,17 @@ public class WaveInfoFrag extends Table {
                 finalAmt = amt * (spawnCount <= 1 ? 1 : spawnCount);
             }
 
-            totals.totalHp += group.type.health * finalAmt;
+            totals.totalHp += unitHealth(group.type) * finalAmt;
             totals.totalShield += shieldPerUnit * finalAmt;
             totals.totalCount += finalAmt;
         }
 
         return totals;
+    }
+
+    /** HP юнита волны с учётом множителя здоровья из правил (общего и команды волн). */
+    private static float unitHealth(UnitType type) {
+        return type.health * state.rules.unitHealth(state.rules.waveTeam);
     }
 
     // === Класс для хранения статистики юнита ===
@@ -373,13 +380,13 @@ public class WaveInfoFrag extends Table {
 
         UnitStats(UnitType type, int count, float shieldPerUnit) {
             this.count = count;
-            this.totalHp = type.health * count;
+            this.totalHp = unitHealth(type) * count;
             this.totalShield = shieldPerUnit * count;
         }
 
         void add(UnitType type, int addCount, float shieldPerUnit) {
             this.count += addCount;
-            this.totalHp += type.health * addCount;
+            this.totalHp += unitHealth(type) * addCount;
             this.totalShield += shieldPerUnit * addCount;
         }
 
@@ -417,15 +424,10 @@ public class WaveInfoFrag extends Table {
     private static class SpawnKey {
         UnitType type;
         StatusEffect effect;
-        int spawnPos; // -1 для "All"
 
         SpawnKey(UnitType type, StatusEffect effect) {
-            this(type, effect, -1);
-        }
-        SpawnKey(UnitType type, StatusEffect effect, int spawnPos) {
             this.type = type;
             this.effect = effect;
-            this.spawnPos = spawnPos;
         }
 
         @Override
@@ -433,12 +435,12 @@ public class WaveInfoFrag extends Table {
             if (this == o) return true;
             if (!(o instanceof SpawnKey)) return false;
             SpawnKey key = (SpawnKey) o;
-            return type == key.type && effect == key.effect && spawnPos == key.spawnPos;
+            return type == key.type && effect == key.effect;
         }
 
         @Override
         public int hashCode() {
-            return type.hashCode() * 31 + (effect != null ? effect.hashCode() : 0) * 17 + spawnPos;
+            return type.hashCode() * 31 + (effect != null ? effect.hashCode() : 0);
         }
     }
 
@@ -464,33 +466,6 @@ public class WaveInfoFrag extends Table {
             Mathf.clamp(x, 8f, Math.max(8f, Core.scene.getWidth() - getWidth() - 8f)),
             Mathf.clamp(y, 8f, Math.max(8f, Core.scene.getHeight() - getHeight() - 8f))
         );
-    }
-
-    private ObjectMap<SpawnKey, UnitStats> calculateWaveStats(int internalWave, int spawnCount) {
-        ObjectMap<SpawnKey, UnitStats> statsMap = new ObjectMap<>();
-        for (SpawnGroup group : state.rules.spawns) {
-            int amt = group.getSpawned(internalWave);
-            if (amt <= 0) continue;
-
-            // Получаем щиты для этой волны
-            float shield = group.getShield(internalWave);
-
-            StatusEffect eff = (group.effect == StatusEffects.none) ? null : group.effect;
-            SpawnKey key = new SpawnKey(group.type, eff);
-
-            if (group.spawn == -1 || spawnCount <= 1) {
-                SpawnKey allKey = new SpawnKey(group.type, eff);
-                if (!statsMap.containsKey(allKey))
-                    statsMap.put(allKey, new UnitStats(group.type, 0, shield));
-                statsMap.get(allKey).add(group.type, amt * (spawnCount <= 1 ? 1 : spawnCount), shield);
-            } else {
-                SpawnKey specKey = new SpawnKey(group.type, eff, group.spawn);
-                if (!statsMap.containsKey(specKey))
-                    statsMap.put(specKey, new UnitStats(group.type, 0, shield));
-                statsMap.get(specKey).add(group.type, amt, shield);
-            }
-        }
-        return statsMap;
     }
 
 }

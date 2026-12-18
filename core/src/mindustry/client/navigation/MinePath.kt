@@ -57,7 +57,7 @@ class MinePath @JvmOverloads constructor(
             }
         }
 
-        addListener { AutoTransfer.enabled = Core.settings.getBool("autotransfer") && !(state.rules.pvp && Server.io()) } // Re-enable autoTransfer if we turned it off during the path
+        addListener { AutoTransfer.enabled = autoTransferAllowed() } // Re-enable autoTransfer if we turned it off during the path
     }
 
     companion object {
@@ -83,6 +83,11 @@ class MinePath @JvmOverloads constructor(
         if (lastItem != null && player.unit().canMine(lastItem) && lastItem!!.found() && core.items[lastItem] - core.items[bestItem] < 100 && core.items[lastItem] < maxCap) bestItem = lastItem // Scuffed, don't switch mining until there's a 100 item difference, prevents constant switching of mine target
         lastItem = bestItem
 
+        // Руда у ядра: добыча идёт прямо в ядро (MinerComp.offloadImmediately), руки не нужны и автотрансфер не мешает
+        val ore = indexer.findClosestMineableOre(player.unit(), bestItem)
+        val minesIntoCore = ore != null && ore.within(core, mineTransferRange - player.unit().type.mineRange) && core.acceptStack(bestItem, 1, player.unit()) == 1
+        if (minesIntoCore) AutoTransfer.enabled = autoTransferAllowed()
+
         if (!newGame && core.items[bestItem] >= maxCap && cap >= 0) {  // Auto switch to BuildPath when core is sufficiently full
             coreIdle = false
             if(!quiet && !Core.settings.getBool("afkmode")) {
@@ -95,7 +100,7 @@ class MinePath @JvmOverloads constructor(
         if (coreIdle) {
             if (!player.within(core, itemTransferRange - tilesize * 15)) goTo(core, itemTransferRange - tilesize * 15)
 
-            if (player.unit().hasItem()) player.unit().clearItem() // clear items to prepare for MinePath resumption
+            if (!minesIntoCore && player.unit().hasItem()) player.unit().clearItem() // clear items to prepare for MinePath resumption
 
             if (core.items[bestItem] < maxCap / 2) {
                 if(!quiet && !Core.settings.getBool("afkmode")) {
@@ -109,7 +114,7 @@ class MinePath @JvmOverloads constructor(
 
         // go to core and transfer items
         // No need to drop to core if within mineTransferRange
-        if (player.unit().maxAccepted(bestItem) <= 1) {
+        if (!minesIntoCore && player.unit().maxAccepted(bestItem) <= 1) {
             if (player.within(core, itemTransferRange - tilesize * 10) && timer[30f]) {
                 player.unit().mineTile = null
                 Call.transferInventory(player, core)
@@ -166,6 +171,8 @@ class MinePath @JvmOverloads constructor(
 //            else return false
 //
 //        return item != null && type.mineTier >= item.hardness
+
+    private fun autoTransferAllowed() = Core.settings.getBool("autotransfer") && !(state.rules.pvp && Server.io())
 
     private fun Item.found() = player.unit().type.mineFloor && indexer.hasOre(this) || player.unit().type.mineWalls && indexer.hasWallOre(this)
 }

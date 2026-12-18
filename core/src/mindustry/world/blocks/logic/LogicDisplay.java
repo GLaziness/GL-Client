@@ -93,6 +93,9 @@ public class LogicDisplay extends Block{
         public long operations;
         public int index = -1;
         public boolean processing = false;
+        /** Кадр последней обработки команд - чтобы не ставить отрисовку в очередь повторно на каждую ссылку из другого дисплея. */
+        /*Фикс крашера*/
+        public long lastProcessFrame = -1;
 
         @Override
         public void draw(){
@@ -167,7 +170,8 @@ public class LogicDisplay extends Block{
 
         public void processCommands(){
             //don't bother processing commands if displays are off
-            if(!commands.isEmpty() && buffer != null){
+            if(!commands.isEmpty() && buffer != null && lastProcessFrame != Core.graphics.getFrameId()){
+                lastProcessFrame = Core.graphics.getFrameId();
                 processing = true;
 
                 //force update of off-screen displays used as a source in commandImage

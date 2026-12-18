@@ -145,6 +145,9 @@ public class Binding{
     deselect_half_units = KeyBind.add("deselect_half_units", KeyCode.j, "fallen"),
     select_last_units = KeyBind.add("select_last_units", KeyCode.r, "fallen"),
     replace_bridge = KeyBind.add("replace_bridge", KeyCode.altLeft, "fallen"),
+    show_processor_buttons = KeyBind.add("show_processor_buttons", KeyCode.unset, "fallen"),
+    auto_drill = KeyBind.add("auto_drill", KeyCode.h, "fallen"),
+    toggle_fd_panel = KeyBind.add("toggle_fd_panel", KeyCode.capsLock, "fallen"),
 
     //Client stuff
     tileActionsMenuModifier = KeyBind.add("tile_actions_menu_modifier", KeyCode.altLeft, "client"),

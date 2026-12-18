@@ -67,6 +67,8 @@ public class TileMenu{
         item(menu, Icon.star, "@client.tilemenu.favorites", () -> ui.favFrag.toggle());
         item(menu, Icon.paste, "@client.tilemenu.schems", () -> ui.quickSchemFrag.toggle());
         item(menu, Icon.units, "@client.tilemenu.unitpicker", () -> ui.unitPicker.show());
+        // FD's addition: waves, teams, units and cores for testing a map, only in a local game
+        if(!net.client()) item(menu, Icon.map, "@client.tilemenu.mapcontrol", () -> mindustry.client.fallen.MapControlDialog.open(tile));
         Button waypoints = item(menu, Icon.commandRally, "@client.tilemenu.waypoints", null);
         waypoints.clicked(() -> {
             waypoints(menu, tile);
@@ -77,10 +79,8 @@ public class TileMenu{
         toggle(menu, Icon.settings, "@client.tilemenu.unitcontrols",
             () -> settings.getBool("unitcontrolfragment", false),
             () -> settings.put("unitcontrolfragment", !settings.getBool("unitcontrolfragment", false)), () -> false);
-        toggle(menu, Icon.distribution, "@client.tilemenu.autotransfer", () -> AutoTransfer.enabled, () -> {
-            AutoTransfer.enabled ^= true;
-            settings.put("autotransfer", AutoTransfer.enabled);
-        }, () -> state.rules.pvp && Server.io.b());
+        toggle(menu, Icon.distribution, "@client.tilemenu.autotransfer", () -> AutoTransfer.enabled,
+            mindustry.client.ui.PanelFragment::toggleAutoTransfer, () -> state.rules.pvp && Server.io.b());
         menu.pack();
     }
 

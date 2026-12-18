@@ -36,13 +36,7 @@ object UploadDialog : BaseDialog("@client.uploadtitle") { // FINISHME: Somehow s
             }
         }
 
-        keyDown(Binding.paste) {
-            // For some reason, it seems that interacting with the clipboard breaks sdl on Mac
-            if (OS.isMac) Vars.ui.showInfoToast(arc.Core.bundle.get("gl.ui.upload.1"), 3f)
-            else {
-                addImage(pixmapFromClipboard() ?: return@keyDown)
-            }
-        }
+        keyDown(Binding.paste) { pasteImageFromClipboard() }
 
         Events.on(EventType.SendChatMessageEvent::class.java) {
             if (images.isEmpty()) return@on
@@ -81,6 +75,19 @@ object UploadDialog : BaseDialog("@client.uploadtitle") { // FINISHME: Somehow s
     }
 
     fun hasImage() = images.any()
+
+    fun imageCount() = images.size
+
+    /** Прикрепляет картинку из буфера обмена. Возвращает true, если картинка там была. */
+    fun pasteImageFromClipboard(): Boolean {
+        // For some reason, it seems that interacting with the clipboard breaks sdl on Mac
+        if (OS.isMac) {
+            Vars.ui.showInfoToast(arc.Core.bundle.get("gl.ui.upload.1"), 3f)
+            return false
+        }
+        addImage(pixmapFromClipboard() ?: return false)
+        return true
+    }
 
     private fun addImage(image: Pixmap) {
         images.add(image)

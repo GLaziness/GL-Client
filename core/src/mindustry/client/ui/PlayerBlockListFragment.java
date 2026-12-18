@@ -168,6 +168,32 @@ public class PlayerBlockListFragment {
         return sum;
     }
 
+    /** Ник без цветов, префиксов статуса (иконка фриза и т.п., тег &lt;AFK&gt;) и уровня &lt;...&gt;, чтобы статистика не делилась на разные ники. */
+    public static String cleanName(String name){
+        if(name == null) return "";
+        String s = Strings.stripColors(name).trim();
+        boolean changed = true;
+        while(changed && !s.isEmpty()){
+            changed = false;
+            char c = s.charAt(0);
+            int type = Character.getType(c);
+            if(type == Character.PRIVATE_USE || type == Character.OTHER_SYMBOL || Character.isSurrogate(c) || Character.isWhitespace(c)){
+                s = s.substring(1);
+                changed = true;
+            }else if(s.regionMatches(true, 0, "<AFK>", 0, 5)){
+                s = s.substring(5);
+                changed = true;
+            }else if(c == '<'){ // статусные теги идут подряд: <AFK> <32> <Гильдия> nick
+                int end = s.indexOf('>');
+                if(end != -1){
+                    s = s.substring(end + 1).trim();
+                    changed = true;
+                }
+            }
+        }
+        return s;
+    }
+
     public void readd(Player p){
         if (!ActionsHistory.playeratmap.contains(p)) {
             ActionsHistory.playeratmap.add(p);
@@ -183,7 +209,7 @@ public class PlayerBlockListFragment {
 
         for(ActionsHistory.BlockPlayerPlan plan : ActionsHistory.blocksplayersplans) {
             if(plan.lastacs == null) continue;
-            String cleanName = Strings.stripColors(plan.lastacs);
+            String cleanName = cleanName(plan.lastacs);
 
             if(plan.wasbreaking) {
                 breakCache.put(cleanName, breakCache.get(cleanName, 0) + 1);
@@ -194,7 +220,7 @@ public class PlayerBlockListFragment {
 
         for(ActionsHistory.BlockConfigPlayerPlan plan : ActionsHistory.blockconfplayersplans) {
             if(plan.lastacs == null) continue;
-            String cleanName = Strings.stripColors(plan.lastacs);
+            String cleanName = cleanName(plan.lastacs);
 
             configCache.put(cleanName, configCache.get(cleanName, 0) + 1);
         }
@@ -279,7 +305,7 @@ public class PlayerBlockListFragment {
             }};
 
             if (Core.settings.getBool("blocksplayersplan")) {
-                String cleanUserName = Strings.stripColors(user.name());
+                String cleanUserName = cleanName(user.name());
                 int built = builtCache.get(cleanUserName, 0);
                 int broken = breakCache.get(cleanUserName, 0);
                 int config = configCache.get(cleanUserName, 0);
@@ -297,12 +323,12 @@ public class PlayerBlockListFragment {
                             .checked(b -> user.name.equals(name_for_plans)).minWidth(50f).wrapLabel(false).tooltip("Потрогано: " + config);
 
                     stats.button(Icon.hammer, ustyle, () -> {
-                        String targetName = Strings.stripColors(user.name());
+                        String targetName = cleanName(user.name());
                         deletePlayerBuild(targetName);
                     }).size(30f).tooltip("Восстановить всё, что сломал этот инвалид");
 
                     stats.button(Icon.trash, ustyle, () -> {
-                        String targetName = Strings.stripColors(user.name());
+                        String targetName = cleanName(user.name());
                         repairPlayerBuild(targetName);
                     }).size(30f).tooltip("Снести всё, что построил этот инвалид");
                 }).padLeft(4f);
@@ -331,7 +357,7 @@ public class PlayerBlockListFragment {
         if (player.unit() == null) return;
 
         for (ActionsHistory.BlockPlayerPlan plan : ActionsHistory.blocksplayersplans) {
-            if (plan.wasbreaking && plan.lastacs != null && Strings.stripColors(plan.lastacs).equals(targetName)) {
+            if (plan.wasbreaking && plan.lastacs != null && cleanName(plan.lastacs).equals(targetName)) {
                 Block block = Vars.content.block(plan.block);
                 if (block == null || block == Blocks.air) continue;
 
@@ -357,7 +383,7 @@ public class PlayerBlockListFragment {
         if (player.unit() == null) return;
 
         for (ActionsHistory.BlockPlayerPlan plan : ActionsHistory.blocksplayersplans) {
-            if (!plan.wasbreaking && plan.lastacs != null && Strings.stripColors(plan.lastacs).equals(targetName)) {
+            if (!plan.wasbreaking && plan.lastacs != null && cleanName(plan.lastacs).equals(targetName)) {
 
                 Tile tile = world.tile(plan.x, plan.y);
                 if(tile != null && tile.build != null && tile.team() == player.team()){

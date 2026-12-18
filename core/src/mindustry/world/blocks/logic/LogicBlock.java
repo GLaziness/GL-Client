@@ -829,7 +829,13 @@ public class LogicBlock extends Block{
         }
 
         @Override
-        public void buildConfiguration(Table table){
+        public void buildConfiguration(Table root){
+            // Кнопки видны (и кликабельны) только при зажатом бинде, чтобы не мешали линковать соседние блоки.
+            // Если бинд не назначен — показываем всегда
+            Table table = new Table();
+            table.visible(() -> mindustry.input.Binding.show_processor_buttons.isUnset() || Core.input.keyDown(mindustry.input.Binding.show_processor_buttons));
+            root.add(table);
+
             table.button(Icon.pencil, Styles.cleari, this::showEditDialog).size(40);
 
             if(Core.settings.getBool("processorextrabuttons", true)){
@@ -844,12 +850,6 @@ public class LogicBlock extends Block{
                 table.button(Icon.copy, Styles.cleari, () ->{
                     Core.app.setClipboardText(this.code);
                 }).tooltip("@schematic.copy").size(40);
-                table.button(Icon.download, Styles.cleari, () ->{
-                    String configcode = Core.app.getClipboardText().replace("\r\n", "\n");
-                    this.code = configcode;
-                    this.updateCode(configcode);
-                    Call.tileConfig(Vars.player, this, this.config());
-                }).tooltip("@schematic.copy.import").size(40);
                 table.row();
                 table.button(Icon.trash, Styles.cleari, () -> {
                     if(Core.input.shift()) removeCode();

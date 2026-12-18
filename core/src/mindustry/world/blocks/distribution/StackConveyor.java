@@ -298,6 +298,7 @@ public class StackConveyor extends Block implements Autotiler{
                     if(!outputRouter){
                         items.remove(lastItem, 1);
                     }
+                    mindustry.client.fallen.ThroughputTracker.count(this);
 
                     if(!items.has(lastItem)){
                         poofOut();
@@ -308,6 +309,7 @@ public class StackConveyor extends Block implements Autotiler{
             }else{ //transfer
                 if(state != stateLoad || (items.total() >= getMaximumAccepted(lastItem))){
                     if(front() instanceof StackConveyorBuild e && e.team == team && e.link == -1){
+                        mindustry.client.fallen.ThroughputTracker.count(this, items.total());
                         e.items.add(items);
                         e.lastItem = lastItem;
                         e.link = tile.pos();

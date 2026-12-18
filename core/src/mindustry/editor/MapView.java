@@ -219,6 +219,29 @@ public class MapView extends Element implements GestureListener{
         }
     }
 
+    /** Координаты сцены -> дробные координаты тайла (тайл i занимает [i, i + 1)). */
+    public Vec2 stageToTile(float sx, float sy, Vec2 out){
+        stageToLocalCoordinates(out.set(sx, sy));
+        float ratio = 1f / ((float)editor.width() / editor.height());
+        float size = Math.min(width, height);
+        float sclwidth = size * zoom;
+        float sclheight = size * zoom * ratio;
+        return out.set(
+            (out.x - getWidth() / 2 + sclwidth / 2 - offsetx * zoom) / sclwidth * editor.width(),
+            (out.y - getHeight() / 2 + sclheight / 2 - offsety * zoom) / sclheight * editor.height());
+    }
+
+    /** Дробные координаты тайла -> координаты сцены. */
+    public Vec2 tileToStage(float tx, float ty, Vec2 out){
+        float ratio = 1f / ((float)editor.width() / editor.height());
+        float size = Math.min(width, height);
+        float sclwidth = size * zoom;
+        float sclheight = size * zoom * ratio;
+        out.set(tx / editor.width() * sclwidth + offsetx * zoom - sclwidth / 2 + getWidth() / 2,
+            ty / editor.height() * sclheight + offsety * zoom - sclheight / 2 + getHeight() / 2);
+        return localToStageCoordinates(out);
+    }
+
     private Vec2 unproject(int x, int y){
         float ratio = 1f / ((float)editor.width() / editor.height());
         float size = Math.min(width, height);

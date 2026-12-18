@@ -2,75 +2,144 @@ package mindustry.client.fallen;
 
 import arc.*;
 import arc.graphics.*;
-import arc.graphics.g2d.TextureRegion;
-import arc.math.Mathf;
+import arc.graphics.g2d.*;
+import arc.math.*;
 import arc.scene.*;
-import arc.scene.event.Touchable;
+import arc.scene.event.*;
+import arc.scene.ui.*;
 import arc.scene.ui.layout.*;
 import arc.struct.*;
 import arc.util.*;
-import mindustry.ctype.UnlockableContent;
+import mindustry.ctype.*;
+import mindustry.game.EventType.*;
 import mindustry.gen.*;
-import mindustry.graphics.Pal;
+import mindustry.graphics.*;
 import mindustry.type.*;
 import mindustry.ui.*;
 import mindustry.world.*;
-import mindustry.world.blocks.units.Reconstructor;
-import mindustry.world.blocks.units.UnitFactory;
-import mindustry.world.consumers.*;
-import mindustry.world.blocks.production.*;
-import mindustry.world.blocks.power.*;
 import mindustry.world.blocks.defense.*;
-import mindustry.game.EventType;
-import mindustry.content.*;
+import mindustry.world.blocks.environment.*;
+import mindustry.world.blocks.power.*;
+import mindustry.world.blocks.production.*;
+import mindustry.world.blocks.units.*;
+import mindustry.world.consumers.*;
 
-import static arc.Core.scene;
 import static mindustry.Vars.*;
 
-public class ProductionAnalyzerFrag extends Table {
-    private boolean visible = false;
-    private Table contentTable = new Table();
-    private Table summaryTable = new Table();
-    private final ObjectMap<Block, BlockStat> statsMap = new ObjectMap<>();
-    private final IntMap<EffState> effStorage = new IntMap<>();
+/**
+ * Анализатор производства в выделенной области.
+ *
+ * Схема расчёта (одинакова для входов и выходов):
+ *  - max = номинальная скорость блока с учётом овердрайва (timeScale) и множителя атрибутов (efficiencyScale);
+ *  - raw = та же формула, что использует сама игра в updateTile/updateConsumption (efficiency, lastDrillSpeed, ...);
+ *  - cur = raw, сглаженный EMA по каждой постройке; стартует с текущего значения, а не с нуля.
+ *
+ * UI строится только при изменении набора строк; значения обновляются через setText у заранее созданных Label,
+ * строки внутри выделения "липкие" — не исчезают, если значение временно упало в ноль.
+ */
+public class ProductionAnalyzerFrag{
+    /** Постоянная времени сглаживания, тики. */
+    private static final float smoothTicks = 90f;
+    /** Сколько хранить состояние постройки, вышедшей из выделения, мс. */
+    private static final long stateKeepMs = 5000;
+    /** Частота обновления текста, мс. */
+    private static final long labelUpdateMs = 100;
+    private static final float eps = 0.0001f;
+    private static final int maxProducers = 6;
 
-    // Для очистки effStorage от построек, вышедших из выделения / уничтоженных
-    private final IntSet seenIdsThisPass = new IntSet();
-    private final IntSeq staleIdsBuffer = new IntSeq();
+    private static final int kindPower = 0, kindItem = 1, kindLiquid = 2;
+    /** Бит "вход" в ключе потока: входы сортируются после выходов. */
+    private static final int inputBit = 1 << 12;
+    private static final int flowMask = (1 << 13) - 1;
+    /** Ключи для энергии: производство и потребление. */
+    private static final int powerOut = ck(kindPower, 0), powerIn = ck(kindPower, 0) | inputBit;
 
-    // Throttling пересборки UI: данные считаются каждый вызов updateStats,
-    // но перерисовка виджетов (дорогая по scene2d layout) — не чаще, чем раз в N вызовов,
-    // если набор блоков не поменялся структурно.
-    private int framesSinceRebuild = 0;
-    private static final int REBUILD_EVERY_N_CALLS = 6;
-    private final ObjectSet<Block> lastBlockSet = new ObjectSet<>();
+    private static final float colIcon = 22f, colName = 200f, colVal = 80f, colReq = 270f;
+    private static final float panelWidth = colIcon + colName + colVal * 2f + colReq + 50f;
 
-    private final float tableWidth = 750f;
-    private final float colName = 260f;
-    private final float colVal = 100f;
-    private final float colReq = 260f;
-    private float sumCurP_EMA = 0;
-    private float sumMaxP_EMA = 0;
-    private ObjectFloatMap<Item> sumCurI_EMA = new ObjectFloatMap<>(), sumMaxI_EMA = new ObjectFloatMap<>();
-    private ObjectFloatMap<Liquid> sumCurL_EMA = new ObjectFloatMap<>(), sumMaxL_EMA = new ObjectFloatMap<>();
+    private boolean visible = false, sessionActive = false, structureDirty = true;
+    private long lastLabelUpdate = 0, lastEvict = 0;
 
-    private static class BlockStat {
-        int count = 0;
-        float curPower = 0, maxPower = 0;
-        ObjectFloatMap<Item> curItems = new ObjectFloatMap<>(), maxItems = new ObjectFloatMap<>();
-        ObjectFloatMap<Liquid> curLiquids = new ObjectFloatMap<>(), maxLiquids = new ObjectFloatMap<>();
+    private Table summaryTable, contentTable;
+    private Cell<ScrollPane> paneCell;
+
+    /** Статистика по типам блоков (ключ — block.id). Объекты переиспользуются между кадрами. */
+    private final IntMap<BlockStat> stats = new IntMap<>();
+    /** Сглаженные значения по постройкам (ключ — building.id). */
+    private final IntMap<BuildState> states = new IntMap<>();
+    /** "Липкий" набор строк текущего выделения: (block.id << 13) | flowKey. */
+    private final IntSet rowKeys = new IntSet();
+    private final IntSeq sortBuffer = new IntSeq();
+    private final IntSeq removeBuffer = new IntSeq();
+
+    private final Seq<RowRef> rows = new Seq<>();
+    private final Seq<HeaderRef> headers = new Seq<>();
+    private final Seq<SummaryRef> summaries = new Seq<>();
+    private final IntFloatMap sumCur = new IntFloatMap(), sumMax = new IntFloatMap();
+
+    private final IntMap<Seq<Producer>> producers = new IntMap<>();
+    private boolean producersDirty = true;
+
+    private float alpha;
+
+    private static class BlockStat{
+        int count;
+        final IntFloatMap cur = new IntFloatMap(), max = new IntFloatMap();
+
+        void reset(){
+            count = 0;
+            cur.clear();
+            max.clear();
+        }
     }
 
-    private static class EffState {
-        float averageEff = 0f;        // Сглаженная эффективность (аптайм блока)
-        float averagePower = -1f;     // -1 для инициализации: сглаженное производство энергии
-        float averageConsumption = -1f; // -1 для инициализации: сглаженное потребление энергии
+    private static class BuildState{
+        final IntFloatMap values = new IntFloatMap();
+        long lastSeen;
+        /** Последнее топливо/жидкость для фильтр-потребителей, чтобы значение плавно спадало, когда их нет. */
+        @Nullable Item lastFilterItem;
+        @Nullable Liquid lastFilterLiquid;
+    }
+
+    private static class RowRef{
+        Block block;
+        int flow;
+        Label cur, max;
+        Seq<Producer> reqs;
+        Label[] reqLabels;
+    }
+
+    private static class HeaderRef{
+        Block block;
+        Label count;
+    }
+
+    private static class SummaryRef{
+        int ck;
+        Label cur, max;
+    }
+
+    private static class Producer{
+        final Block block;
+        final float rate, boost;
+
+        Producer(Block block, float rate, float boost){
+            this.block = block;
+            this.rate = rate;
+            this.boost = boost;
+        }
     }
 
     public boolean isShown(){
         return visible;
     }
-    public void build(Group parent) {
+
+    public void hide(){
+        visible = false;
+        sessionActive = false;
+    }
+
+    public void build(Group parent){
         parent.fill(t -> {
             t.name = "production-analyzer";
             t.right().center();
@@ -78,524 +147,639 @@ public class ProductionAnalyzerFrag extends Table {
 
             t.table(Styles.black6, main -> {
                 main.margin(12f);
-                main.add(arc.Core.bundle.get("gl.ui.productionanalyzer.1")).colspan(4).padBottom(6f).row();
-                main.image().growX().height(2f).color(Pal.accent).colspan(4).padBottom(8f).row();
-                main.table(s -> summaryTable = s).growX().padBottom(4f).maxWidth(tableWidth+colName+colVal+colReq).row();
-                main.image().growX().height(2f).color(Pal.accent).colspan(4).padBottom(8f).row();
+                main.add("[accent]PRODUCTION ANALYZER[]").padBottom(6f).row();
+                main.image().growX().height(2f).color(Pal.accent).padBottom(8f).row();
+                main.table(s -> summaryTable = s).growX().left().padBottom(4f).row();
+                main.image().growX().height(2f).color(Pal.accent).padBottom(8f).row();
+
                 main.table(h -> {
-                    h.defaults().pad(2).fontScale(0.85f);
-                    h.add(arc.Core.bundle.get("gl.ui.productionanalyzer.2")).width(colName).left();
-                    h.add(arc.Core.bundle.get("gl.ui.productionanalyzer.3")).width(colVal).center();
-                    h.add("[lightgray]Max").width(colVal).center();
-                    h.add(arc.Core.bundle.get("gl.ui.productionanalyzer.4")).width(colReq).center();
+                    h.left();
+                    h.add().width(colIcon);
+                    h.add("[lightgray]Block / Resource").width(colName).left().get().setFontScale(0.85f);
+                    headerLabel(h, "[lightgray]Realtime", colVal);
+                    headerLabel(h, "[lightgray]Max", colVal);
+                    h.add("[lightgray]Required").width(colReq).left().padLeft(10f).get().setFontScale(0.85f);
                 }).growX().row();
 
-                main.image().growX().height(1f).color(Color.darkGray).colspan(4).padBottom(6f).row();
+                main.image().growX().height(1f).color(Color.darkGray).padBottom(6f).row();
 
-                main.pane(p -> {
-                    p.top();
+                paneCell = main.pane(p -> {
+                    p.top().left();
                     contentTable = p;
-                }).grow().maxHeight(Core.graphics.getHeight() * 0.75f).scrollX(false).update(pane -> {
-                    if(scene.getScrollFocus() == pane && !Core.input.shift()) scene.setScrollFocus(null);
-                });
-            }).width(tableWidth).touchable(Touchable.enabled);
-        });
+                }).growX().scrollX(false).maxHeight(Core.graphics.getHeight() * 0.6f);
 
-        Events.on(EventType.WorldLoadEvent.class, e -> {
-            effStorage.clear();
-            lastBlockSet.clear();
-            framesSinceRebuild = 0;
-        });
-    }
-    private void resetEMA(){
-        sumCurP_EMA = 0; sumMaxP_EMA = 0;
-        sumCurI_EMA.clear(); sumMaxI_EMA.clear();
-        sumCurL_EMA.clear(); sumMaxL_EMA.clear();
-    }
-
-    public void updateStats(int x1, int y1, int x2, int y2) {
-        visible = true;
-        statsMap.clear();
-        seenIdsThisPass.clear();
-        int startX = Math.min(x1, x2), endX = Math.max(x1, x2);
-        int startY = Math.min(y1, y2), endY = Math.max(y1, y2);
-
-        for (Building b : Groups.build) {
-            if (b.tileX() >= startX && b.tileX() <= endX && b.tileY() >= startY && b.tileY() <= endY && b.team == player.team()) {
-                if(b.block.category == Category.distribution || b.block.category == Category.logic
-                        || (b.block.category == Category.liquid && !(b instanceof Pump.PumpBuild || b.block instanceof SolidPump))) continue;
-                calculateForBuild(b);
-            }
-        }
-
-        cleanupStaleEffStates();
-
-        // Определяем, поменялся ли структурно набор блоков (появился/исчез тип) —
-        // в этом случае перерисовываем немедленно, иначе троттлим по частоте.
-        boolean structureChanged = blockSetChanged();
-        framesSinceRebuild++;
-
-        if (structureChanged || framesSinceRebuild >= REBUILD_EVERY_N_CALLS) {
-            framesSinceRebuild = 0;
-            rebuildUI();
-        } else {
-            // Даже без пересборки виджетов дерева, summary-строку с EMA обновляем -
-            // она дешёвая (просто текст), в отличие от полной пересборки contentTable.
-            updateSummaryOnly();
-        }
-    }
-
-    private boolean blockSetChanged() {
-        boolean changed = statsMap.size != lastBlockSet.size;
-        if (!changed) {
-            for (Block b : statsMap.keys()) {
-                if (!lastBlockSet.contains(b)) { changed = true; break; }
-            }
-        }
-        lastBlockSet.clear();
-        for (Block b : statsMap.keys()) lastBlockSet.add(b);
-        return changed;
-    }
-
-    private void cleanupStaleEffStates() {
-        staleIdsBuffer.clear();
-        for (IntMap.Entry<EffState> e : effStorage.entries()) {
-            if (!seenIdsThisPass.contains(e.key)) staleIdsBuffer.add(e.key);
-        }
-        for (int i = 0; i < staleIdsBuffer.size; i++) effStorage.remove(staleIdsBuffer.get(i));
-    }
-
-    public void hide() { visible = false; }
-
-    private void calculateForBuild(Building b) {
-        BlockStat st = statsMap.get(b.block, BlockStat::new);
-        st.count++;
-
-        seenIdsThisPass.add(b.id);
-        EffState state = effStorage.get(b.id, EffState::new);
-        float alpha = 0.005f;
-        float t = Math.min(1f, alpha * Time.delta);
-        state.averageEff = Mathf.lerp(state.averageEff, b.efficiency * b.timeScale(), t);
-        float realtimeMult = state.averageEff;
-
-        // --- 1. ЭНЕРГИЯ ---
-        float usage = (b.block.consPower != null ? b.block.consPower.usage * 60f : 0f);
-        float maxProd = (b.block instanceof PowerGenerator pg ? pg.powerProduction * 60f : 0f);
-        st.maxPower += (maxProd - usage);
-
-        float rawProd = 0;
-        if(b instanceof PowerGenerator.GeneratorBuild gb){
-            rawProd = gb.getPowerProduction() * 60f;
-        }
-
-        if(state.averagePower < 0) state.averagePower = rawProd;
-        state.averagePower = Mathf.lerp(state.averagePower, rawProd, t);
-        float rawConsumption = usage * (b.power != null ? b.power.status : 0f) * b.timeScale();
-        if(state.averageConsumption < 0) state.averageConsumption = rawConsumption;
-        state.averageConsumption = Mathf.lerp(state.averageConsumption, rawConsumption, t);
-        st.curPower += (state.averagePower - state.averageConsumption);
-
-        // --- 2. ПОТРЕБЛЕНИЕ ---
-        // Важно: используем cons.efficiency(b) как единственный источник реальной
-        // просадки по конкретному ресурсу — НЕ умножаем дополнительно на realtimeMult,
-        // иначе эффективность возводится в квадрат и потребление занижается.
-        for (Consume cons : b.block.consumers) {
-            if (cons instanceof ConsumeItems ci) {
-                float duration = 60f;
-                if(b.block instanceof GenericCrafter gc) duration = gc.craftTime;
-                else if(b.block instanceof Reconstructor r) duration = r.constructTime;
-                else if(b.block instanceof ConsumeGenerator cg) duration = cg.itemDuration;
-                else if(b.block instanceof MendProjector pj) duration = pj.useTime;
-                else if(b.block instanceof OverdriveProjector opj) duration = opj.useTime;
-                else if(b.block instanceof NuclearReactor nr) duration = nr.itemDuration;
-                else if(b.block instanceof ImpactReactor ir) duration = ir.itemDuration;
-                else if(b.block instanceof UnitFactory uf) {
-                    if (b instanceof UnitFactory.UnitFactoryBuild ufb && ufb.currentPlan != -1 && ufb.currentPlan < uf.plans.size) {
-                        duration = uf.plans.get(ufb.currentPlan).time;
-                    } else if (uf.plans.size > 0) {
-                        duration = uf.plans.first().time;
+                paneCell.update(pane -> {
+                    HoverScroll.update(pane);
+                    float h = Core.graphics.getHeight() * 0.6f;
+                    if(!Mathf.equal(paneCell.maxHeight(), h, 1f)){
+                        paneCell.maxHeight(h);
+                        pane.invalidateHierarchy();
                     }
-                }
+                });
+            }).width(panelWidth).touchable(Touchable.enabled);
+        });
 
-                float timeFactor = 60f / duration;
-                float consEff = cons.efficiency(b);
+        Events.on(WorldLoadEvent.class, e -> {
+            states.clear();
+            stats.clear();
+            rowKeys.clear();
+            producersDirty = true;
+            structureDirty = true;
+        });
+    }
 
-                for (ItemStack stack : ci.items) {
-                    float base = stack.amount * timeFactor;
-                    st.maxItems.put(stack.item, st.maxItems.get(stack.item, 0) - base);
-                    st.curItems.put(stack.item, st.curItems.get(stack.item, 0) - (base * consEff));
-                }
-            }
+    private static void headerLabel(Table t, String text, float width){
+        Label l = t.add(text).width(width).get();
+        l.setAlignment(Align.right);
+        l.setFontScale(0.85f);
+    }
 
-            if (cons instanceof ConsumeLiquid cl) {
-                float base = cl.amount * 60f;
-                st.maxLiquids.put(cl.liquid, st.maxLiquids.get(cl.liquid, 0) - base);
-                st.curLiquids.put(cl.liquid, st.curLiquids.get(cl.liquid, 0) - (base * cons.efficiency(b)));
-            }
+    //region data
+
+    public void updateStats(int x1, int y1, int x2, int y2){
+        if(!sessionActive){
+            //новое выделение — сбрасываем набор строк
+            sessionActive = true;
+            rowKeys.clear();
+            structureDirty = true;
+            lastLabelUpdate = 0;
         }
+        visible = true;
+        if(producersDirty) rebuildProducers();
 
-        // Специфическая логика для генераторов сжигания (Combustion / Steam)
-        if (b.block == Blocks.combustionGenerator || b.block == Blocks.steamGenerator) {
-            boolean isSteam = b.block == Blocks.steamGenerator;
-            float baseDur = isSteam ? 90f : 120f; // 1.5s vs 2s
+        alpha = 1f - (float)Math.exp(-Time.delta / smoothTicks);
+        long now = Time.millis();
 
-            Item[] fuels = {Items.coal, Items.sporePod, Items.blastCompound, Items.pyratite};
-            Item activeFuel = b.items.any() ? b.items.first() : Items.coal;
+        for(var st : stats.values()) st.reset();
 
-            for (Item f : fuels) {
-                if (b.items.has(f) || (f == Items.coal && !b.items.any())) {
-                    float rate = 60f / (baseDur * (f == Items.pyratite ? 3f : 1f));
-                    st.maxItems.put(f, st.maxItems.get(f, 0) - rate);
-                    if (b.items.has(f)) st.curItems.put(f, st.curItems.get(f, 0) - (rate * realtimeMult));
-                }
-            }
-        }
+        int minX = Math.max(Math.min(x1, x2), 0), maxX = Math.min(Math.max(x1, x2), world.width() - 1);
+        int minY = Math.max(Math.min(y1, y2), 0), maxY = Math.min(Math.max(y1, y2), world.height() - 1);
+        int area = (maxX - minX + 1) * (maxY - minY + 1);
 
-        // RTG Generator
-        else if (b.block == Blocks.rtgGenerator) {
-            st.maxItems.put(Items.thorium, st.maxItems.get(Items.thorium, 0) - 0.07f);
-            if (b.items.has(Items.thorium)) st.curItems.put(Items.thorium, st.curItems.get(Items.thorium, 0) - (0.07f * realtimeMult));
-
-            st.maxItems.put(Items.phaseFabric, st.maxItems.get(Items.phaseFabric, 0) - 0.0047f);
-            if (b.items.has(Items.phaseFabric)) st.curItems.put(Items.phaseFabric, st.curItems.get(Items.phaseFabric, 0) - (0.0047f * realtimeMult));
-        }
-
-
-        // --- 3. ПРОИЗВОДСТВО ---
-        // 1. Oil Extractor (Fracker)
-        if (b.block instanceof Fracker fr) {
-            float totalAttribute = b.block.sumAttribute(fr.attribute, b.tileX(), b.tileY());
-            float averageAttribute = totalAttribute / (float)(b.block.size * b.block.size);
-
-            float baseRatePerSecond = fr.pumpAmount * 60f;
-
-            float localMax = baseRatePerSecond * (fr.baseEfficiency + averageAttribute);
-            st.maxLiquids.put(fr.result, st.maxLiquids.get(fr.result, 0) + localMax);
-            st.curLiquids.put(fr.result, st.curLiquids.get(fr.result, 0) + (localMax * b.efficiency));
-
-            return;
-        }
-        // 2. Затем SolidPump (Water Extractor)
-        else if (b.block instanceof SolidPump sp) {
-            float boost = sp.baseEfficiency + b.block.sumAttribute(sp.attribute, b.tileX(), b.tileY());
-            float baseMax = sp.pumpAmount * boost * 60f;
-            st.maxLiquids.put(sp.result, st.maxLiquids.get(sp.result, 0) + baseMax);
-            st.curLiquids.put(sp.result, st.curLiquids.get(sp.result, 0) + (baseMax * realtimeMult));
-        }
-        // 3. Обычные заводы (GenericCrafter)
-        else if (b.block instanceof GenericCrafter gc) {
-            float speedMult = 60f / gc.craftTime;
-            if (gc.outputItem != null) {
-                float base = gc.outputItem.amount * speedMult;
-                st.maxItems.put(gc.outputItem.item, st.maxItems.get(gc.outputItem.item, 0) + base);
-                st.curItems.put(gc.outputItem.item, st.curItems.get(gc.outputItem.item, 0) + (base * realtimeMult));
-            }
-            if (gc.outputLiquid != null) {
-                float base = gc.outputLiquid.amount * speedMult;
-                st.maxLiquids.put(gc.outputLiquid.liquid, st.maxLiquids.get(gc.outputLiquid.liquid, 0) + base);
-                st.curLiquids.put(gc.outputLiquid.liquid, st.curLiquids.get(gc.outputLiquid.liquid, 0) + (base * realtimeMult));
-            }
-        }
-        // Сепараторы
-        if (b.block instanceof Separator sep) {
-            float totalWeight = 0;
-            for (ItemStack stack : sep.results) totalWeight += stack.amount;
-
-            float craftMult = 60f / sep.craftTime;
-
-            for (ItemStack stack : sep.results) {
-                float averageRate = (stack.amount / totalWeight) * craftMult;
-
-                st.maxItems.put(stack.item, st.maxItems.get(stack.item, 0) + averageRate);
-                st.curItems.put(stack.item, st.curItems.get(stack.item, 0) + (averageRate * realtimeMult));
-            }
-        }
-
-        // БУРЫ (Расчет Max независим от состояния)
-        if (b instanceof Drill.DrillBuild drill && drill.dominantItem != null) {
-            Drill block = (Drill)b.block;
-            float maxBaseSpeed = 60f / block.getDrillTime(drill.dominantItem) * drill.dominantItems;
-
-            st.maxItems.put(drill.dominantItem, st.maxItems.get(drill.dominantItem, 0) + maxBaseSpeed);
-            st.curItems.put(drill.dominantItem, st.curItems.get(drill.dominantItem, 0) + (maxBaseSpeed * realtimeMult));
-        }
-
-        // ПОМПЫ
-        if (b instanceof Pump.PumpBuild pump && pump.liquidDrop != null) {
-            float totalMultiplier = 0;
-            for(int dx = 0; dx < b.block.size; dx++){
-                for(int dy = 0; dy < b.block.size; dy++){
-                    Tile t2 = world.tile(b.tileX() + dx, b.tileY() + dy);
-                    if(t2 != null && t2.floor().liquidDrop == pump.liquidDrop) totalMultiplier += t2.floor().liquidMultiplier;
+        if(area > 0 && area <= Groups.build.size()){
+            for(int x = minX; x <= maxX; x++){
+                for(int y = minY; y <= maxY; y++){
+                    Tile tile = world.tile(x, y);
+                    //берём постройку только по её центральному тайлу — так же, как по tileX()/tileY()
+                    if(tile != null && tile.build != null && tile.build.tile == tile) process(tile.build, now);
                 }
             }
-            float baseMax = ((Pump)b.block).pumpAmount * totalMultiplier * 60f;
-            st.maxLiquids.put(pump.liquidDrop, st.maxLiquids.get(pump.liquidDrop, 0) + baseMax);
-            st.curLiquids.put(pump.liquidDrop, st.curLiquids.get(pump.liquidDrop, 0) + (baseMax * realtimeMult));
+        }else if(area > 0){
+            for(Building b : Groups.build){
+                if(b.tileX() >= minX && b.tileX() <= maxX && b.tileY() >= minY && b.tileY() <= maxY) process(b, now);
+            }
+        }
+
+        if(now - lastEvict > 1000){
+            lastEvict = now;
+            evictStates(now);
+        }
+
+        updateRowKeys();
+        computeSummary();
+
+        if(structureDirty){
+            structureDirty = false;
+            rebuildUI();
+            lastLabelUpdate = 0;
+        }
+
+        if(now - lastLabelUpdate >= labelUpdateMs){
+            lastLabelUpdate = now;
+            updateLabels();
         }
     }
 
-    /** Только пересчитывает и обновляет summary-строку без пересборки дерева блоков (дёшево). */
-    private void updateSummaryOnly() {
-        if (statsMap.isEmpty()) return;
-        computeSummaryEMA();
-        // summaryTable уже построена rebuildUI ранее; обновляем только числа через ярлыки было бы
-        // сложнее без хранения ссылок на Label, поэтому здесь просто пересобираем саму summary-таблицу -
-        // она значительно дешевле, чем полная contentTable с блоками.
-        rebuildSummaryTableOnly();
+    private void process(Building b, long now){
+        if(b.team != player.team()) return;
+
+        BlockStat st = stats.get(b.block.id);
+        if(st == null) stats.put(b.block.id, st = new BlockStat());
+
+        BuildState bs = states.get(b.id);
+        boolean fresh = bs == null || now - bs.lastSeen > stateKeepMs;
+        if(bs == null) states.put(b.id, bs = new BuildState());
+        if(fresh) bs.values.clear();
+        bs.lastSeen = now;
+
+        st.count++;
+        calculate(b, st, bs);
     }
 
-    private void computeSummaryEMA() {
-        float rawSumCurP = 0, rawSumMaxP = 0;
-        ObjectFloatMap<Item> rawSumCurI = new ObjectFloatMap<>(), rawSumMaxI = new ObjectFloatMap<>();
-        ObjectFloatMap<Liquid> rawSumCurL = new ObjectFloatMap<>(), rawSumMaxL = new ObjectFloatMap<>();
+    private void evictStates(long now){
+        removeBuffer.clear();
+        for(var e : states.entries()){
+            if(now - e.value.lastSeen > stateKeepMs) removeBuffer.add(e.key);
+        }
+        for(int i = 0; i < removeBuffer.size; i++) states.remove(removeBuffer.get(i));
+    }
 
-        for (BlockStat st : statsMap.values()) {
-            rawSumCurP += st.curPower; rawSumMaxP += st.maxPower;
-            for (var e : st.maxItems.entries()) {
-                rawSumMaxI.put(e.key, rawSumMaxI.get(e.key, 0) + e.value);
-                rawSumCurI.put(e.key, rawSumCurI.get(e.key, 0) + st.curItems.get(e.key, 0));
+    /** Добавляет поток: сглаживает raw по постройке и прибавляет к статистике блока. max и raw — положительные величины. */
+    private void flow(BlockStat st, BuildState bs, int flow, float max, float raw){
+        float cur;
+        float prev = bs.values.get(flow, Float.NaN);
+        if(Float.isNaN(prev)){
+            cur = raw;
+        }else{
+            cur = prev + (raw - prev) * alpha;
+        }
+        bs.values.put(flow, cur);
+
+        st.max.increment(flow, 0f, max);
+        st.cur.increment(flow, 0f, cur);
+    }
+
+    /** Поток для опционального потребителя: max учитываем, только если он реально используется. */
+    private void optionalFlow(BlockStat st, BuildState bs, int flow, float max, float raw){
+        boolean used = raw > eps || bs.values.get(flow, 0f) > eps;
+        flow(st, bs, flow, used ? max : 0f, raw);
+    }
+
+    private void calculate(Building b, BlockStat st, BuildState bs){
+        Block block = b.block;
+        float ts = b.timeScale();
+        float eff = b.efficiency;
+        //множитель от атрибутов (AttributeCrafter и т.п.); уже входит в efficiency
+        float scale = Math.max(b.efficiencyScale(), 0f);
+
+        //--- ЭНЕРГИЯ ---
+        if(b.power != null && block.consPower != null && !block.consPower.buffered){
+            ConsumePower cp = block.consPower;
+            float requested = cp.requestedPower(b);
+            float max = Math.max(cp.usage, requested) * 60f * ts;
+            float raw = b.shouldConsumePower ? requested * b.power.status * 60f * ts : 0f;
+            flow(st, bs, powerIn, max, raw);
+        }
+
+        if(b instanceof PowerGenerator.GeneratorBuild gb && block instanceof PowerGenerator pg){
+            float mult = b instanceof ConsumeGenerator.ConsumeGeneratorBuild cg ? cg.efficiencyMultiplier : 1f;
+            float now = gb.getPowerProduction();
+            //ThermalGenerator и т.п. могут давать больше номинала — тогда max = текущее
+            float max = Math.max(pg.powerProduction * mult, now) * 60f * ts;
+            flow(st, bs, powerOut, max, now * 60f * ts);
+        }
+
+        //--- ПОТРЕБЛЕНИЕ ---
+        float period = itemPeriod(b);
+        boolean binary = isBinaryItemUser(block);
+        float itemAct, itemMaxAct;
+        if(binary){
+            itemAct = b instanceof NuclearReactor.NuclearReactorBuild && block instanceof NuclearReactor nr
+                ? (b.enabled && b.items != null && b.items.has(nr.fuelItem) ? 1f : 0f)
+                : (eff > 0f ? 1f : 0f);
+            itemMaxAct = 1f;
+        }else{
+            itemAct = eff;
+            itemMaxAct = scale;
+        }
+        float optAct = b.optionalEfficiency > 0f ? 1f : 0f;
+
+        for(Consume cons : block.consumers){
+            boolean opt = cons.optional;
+            float gate = opt ? optAct : 1f;
+
+            if(cons instanceof ConsumeItems ci){
+                if(period <= 0f) continue;
+                float mult = cons.multiplier.get(b);
+                for(ItemStack stack : ci.items){
+                    float base = stack.amount * mult * 60f / period * ts;
+                    addInput(st, bs, opt, ck(kindItem, stack.item.id), base * itemMaxAct, base * itemAct * gate);
+                }
+            }else if(cons instanceof ConsumeItemFilter cf){
+                if(period <= 0f) continue;
+                Item item = cf.getConsumed(b);
+                if(item != null) bs.lastFilterItem = item;
+                else item = bs.lastFilterItem;
+                if(item == null) continue;
+                boolean has = b.items != null && b.items.has(item);
+                float base = 60f / period * ts;
+                addInput(st, bs, opt, ck(kindItem, item.id), base * itemMaxAct, has ? base * itemAct * gate : 0f);
+            }else if(cons instanceof ConsumeItemDynamic cd){
+                if(period <= 0f) continue;
+                float mult = cons.multiplier.get(b);
+                for(ItemStack stack : cd.items.get(b)){
+                    float base = stack.amount * mult * 60f / period * ts;
+                    addInput(st, bs, opt, ck(kindItem, stack.item.id), base * itemMaxAct, base * itemAct * gate);
+                }
+            }else if(cons instanceof ConsumeLiquid cl){
+                float act = liquidActivity(b, cons, eff);
+                if(act < 0f) continue;
+                float base = cl.amount * cons.multiplier.get(b) * 60f * ts;
+                addInput(st, bs, opt, ck(kindLiquid, cl.liquid.id), base * scale, base * act * gate);
+            }else if(cons instanceof ConsumeLiquids cls){
+                float act = liquidActivity(b, cons, eff);
+                if(act < 0f) continue;
+                float mult = cons.multiplier.get(b);
+                for(LiquidStack stack : cls.liquids){
+                    float base = stack.amount * mult * 60f * ts;
+                    addInput(st, bs, opt, ck(kindLiquid, stack.liquid.id), base * scale, base * act * gate);
+                }
+            }else if(cons instanceof ConsumeLiquidFilter clf){
+                float act = liquidActivity(b, cons, eff);
+                if(act < 0f) continue;
+                Liquid liquid = clf.getConsumed(b);
+                if(liquid != null) bs.lastFilterLiquid = liquid;
+                else liquid = bs.lastFilterLiquid;
+                if(liquid == null) continue;
+                float base = clf.amount * cons.multiplier.get(b) * 60f * ts;
+                boolean has = clf.getConsumed(b) != null;
+                addInput(st, bs, opt, ck(kindLiquid, liquid.id), base * scale, has ? base * act * gate : 0f);
+            }else if(cons instanceof ConsumeLiquidsDynamic cld){
+                float act = liquidActivity(b, cons, eff);
+                if(act < 0f) continue;
+                float mult = cons.multiplier.get(b);
+                for(LiquidStack stack : cld.liquids.get(b)){
+                    float base = stack.amount * mult * 60f * ts;
+                    addInput(st, bs, opt, ck(kindLiquid, stack.liquid.id), base * scale, base * act * gate);
+                }
             }
-            for (var e : st.maxLiquids.entries()) {
-                rawSumMaxL.put(e.key, rawSumMaxL.get(e.key, 0) + e.value);
-                rawSumCurL.put(e.key, rawSumCurL.get(e.key, 0) + st.curLiquids.get(e.key, 0));
+        }
+
+        //--- ПРОИЗВОДСТВО ---
+        if(b instanceof Drill.DrillBuild drill && block instanceof Drill d){
+            if(drill.dominantItem != null && drill.dominantItems > 0){
+                float boost = b.optionalEfficiency > 0f ? Mathf.lerp(1f, d.liquidBoostIntensity, b.optionalEfficiency) : 1f;
+                float max = 60f / d.getDrillTime(drill.dominantItem) * drill.dominantItems * boost * ts;
+                //lastDrillSpeed учитывает буст, прогрев, заполненность и питание — ровно как в игровой полоске
+                flow(st, bs, ck(kindItem, drill.dominantItem.id), max, drill.lastDrillSpeed * 60f * ts);
+            }
+        }else if(b instanceof SolidPump.SolidPumpBuild sp && block instanceof SolidPump spb){
+            //та же формула, что в SolidPump.updateTile (включает Fracker)
+            float fraction = Math.max(sp.validTiles + sp.boost + (spb.attribute == null ? 0f : spb.attribute.env()), 0f);
+            float max = spb.pumpAmount * fraction * 60f * ts;
+            flow(st, bs, ck(kindLiquid, spb.result.id), max * scale, max * eff);
+        }else if(b instanceof Pump.PumpBuild pump && block instanceof Pump p){
+            if(pump.liquidDrop != null){
+                float max = pump.amount * p.pumpAmount * 60f * ts;
+                flow(st, bs, ck(kindLiquid, pump.liquidDrop.id), max * scale, max * eff);
+            }
+        }else if(block instanceof GenericCrafter gc){
+            if(gc.outputItems != null){
+                for(ItemStack stack : gc.outputItems){
+                    float base = stack.amount * 60f / gc.craftTime * ts;
+                    flow(st, bs, ck(kindItem, stack.item.id), base * scale, base * eff);
+                }
+            }
+            if(gc.outputLiquids != null){
+                //жидкость выдаётся непрерывно: amount в тик, не за крафт
+                for(LiquidStack stack : gc.outputLiquids){
+                    float base = stack.amount * 60f * ts;
+                    flow(st, bs, ck(kindLiquid, stack.liquid.id), base * scale, base * eff);
+                }
+            }
+        }else if(block instanceof Separator sep){
+            float total = 0f;
+            for(ItemStack stack : sep.results) total += stack.amount;
+            if(total > 0f){
+                for(ItemStack stack : sep.results){
+                    float base = stack.amount / total * 60f / sep.craftTime * ts;
+                    flow(st, bs, ck(kindItem, stack.item.id), base * scale, base * eff);
+                }
+            }
+        }else if(block instanceof ConsumeGenerator cg && cg.outputLiquid != null && b instanceof ConsumeGenerator.ConsumeGeneratorBuild cgb){
+            float base = cg.outputLiquid.amount * 60f * ts;
+            flow(st, bs, ck(kindLiquid, cg.outputLiquid.liquid.id), base * cgb.efficiencyMultiplier, base * cgb.productionEfficiency);
+        }
+    }
+
+    private void addInput(BlockStat st, BuildState bs, boolean optional, int ck, float max, float raw){
+        if(optional) optionalFlow(st, bs, ck | inputBit, max, raw);
+        else flow(st, bs, ck | inputBit, max, raw);
+    }
+
+    /** Активность жидкостного потребителя, или -1, если игра не списывает его автоматически. */
+    private static float liquidActivity(Building b, Consume cons, float eff){
+        if(cons.update) return eff;
+        //реактор тратит охлаждение вручную, пропорционально нагреву (т.е. заполненности топливом)
+        if(b instanceof NuclearReactor.NuclearReactorBuild nr) return nr.productionEfficiency;
+        return -1f;
+    }
+
+    /** Время (в тиках), за которое блок один раз потребляет свои предметы; -1 если неизвестно. */
+    private static float itemPeriod(Building b){
+        Block block = b.block;
+        if(block instanceof GenericCrafter g) return g.craftTime;
+        if(block instanceof Separator s) return s.craftTime;
+        if(block instanceof ConsumeGenerator g){
+            float mult = b instanceof ConsumeGenerator.ConsumeGeneratorBuild cb ? cb.itemDurationMultiplier : 1f;
+            return g.itemDuration * mult;
+        }
+        if(block instanceof NuclearReactor r) return r.itemDuration;
+        if(block instanceof ImpactReactor r) return r.itemDuration;
+        if(block instanceof Fracker f) return f.itemUseTime;
+        if(block instanceof MendProjector m) return m.useTime;
+        if(block instanceof OverdriveProjector o) return o.useTime;
+        if(block instanceof RegenProjector r) return r.optionalUseTime;
+        if(block instanceof ForceProjector f) return f.phaseUseTime;
+        if(block instanceof Reconstructor r) return r.constructTime / Math.max(state.rules.unitBuildSpeed(b.team), 0.0001f);
+        if(block instanceof UnitFactory uf && b instanceof UnitFactory.UnitFactoryBuild ub){
+            if(ub.currentPlan < 0 || ub.currentPlan >= uf.plans.size) return -1f;
+            return uf.plans.get(ub.currentPlan).time / Math.max(state.rules.unitBuildSpeed(b.team), 0.0001f);
+        }
+        return -1f;
+    }
+
+    /** Блоки, которые берут предметы по таймеру, пока работают (а не пропорционально efficiency). */
+    private static boolean isBinaryItemUser(Block block){
+        return block instanceof ConsumeGenerator || block instanceof NuclearReactor || block instanceof ImpactReactor
+            || block instanceof MendProjector || block instanceof OverdriveProjector || block instanceof ForceProjector;
+    }
+
+    private void updateRowKeys(){
+        //новые строки
+        for(var e : stats.entries()){
+            BlockStat st = e.value;
+            if(st.count == 0) continue;
+            int prefix = e.key << 13;
+            for(var f : st.max.entries()){
+                if(f.value > eps && rowKeys.add(prefix | f.key)) structureDirty = true;
+            }
+            for(var f : st.cur.entries()){
+                if(f.value > eps && rowKeys.add(prefix | f.key)) structureDirty = true;
             }
         }
 
-        float a = Math.min(1f, 0.01f * Time.delta);
-        sumCurP_EMA = Mathf.lerp(sumCurP_EMA, rawSumCurP, a);
-        sumMaxP_EMA = rawSumMaxP;
-
-        for (Item item : content.items()) {
-            float rawCur = rawSumCurI.get(item, 0);
-            if (Math.abs(rawCur) < 0.01f && Math.abs(rawSumMaxI.get(item, 0)) < 0.01f) continue;
-            sumCurI_EMA.put(item, Mathf.lerp(sumCurI_EMA.get(item, 0), rawCur, a));
+        //строки блоков, которых больше нет в выделении
+        removeBuffer.clear();
+        IntSet.IntSetIterator it = rowKeys.iterator();
+        while(it.hasNext){
+            int key = it.next();
+            BlockStat st = stats.get(key >>> 13);
+            if(st == null || st.count == 0) removeBuffer.add(key);
         }
-        for (Liquid liq : content.liquids()) {
-            float rawCur = rawSumCurL.get(liq, 0);
-            if (Math.abs(rawCur) < 0.01f && Math.abs(rawSumMaxL.get(liq, 0)) < 0.01f) continue;
-            sumCurL_EMA.put(liq, Mathf.lerp(sumCurL_EMA.get(liq, 0), rawCur, a));
-        }
-
-        // Сохраняем raw-max суммы, они нужны rebuildSummaryTableOnly/rebuildUI
-        lastRawSumMaxP = rawSumMaxP;
-        lastRawSumMaxI = rawSumMaxI;
-        lastRawSumMaxL = rawSumMaxL;
-    }
-
-    private float lastRawSumMaxP = 0;
-    private ObjectFloatMap<Item> lastRawSumMaxI = new ObjectFloatMap<>();
-    private ObjectFloatMap<Liquid> lastRawSumMaxL = new ObjectFloatMap<>();
-
-    private void rebuildSummaryTableOnly() {
-        summaryTable.clear();
-        summaryTable.left().defaults().padRight(15f).left();
-
-        int count = 0;
-        int maxInRow = 4;
-
-        if (Math.abs(lastRawSumMaxP) > 1) {
-            addSummaryItem(summaryTable, Icon.power.getRegion(), sumCurP_EMA, lastRawSumMaxP, true);
-            count++;
-        }
-
-        for (Item item : content.items()) {
-            float rawMax = lastRawSumMaxI.get(item, 0);
-            float cur = sumCurI_EMA.get(item, 0);
-            if (Math.abs(cur) < 0.01f && Math.abs(rawMax) < 0.01f) continue;
-
-            if (count > 0 && count % maxInRow == 0) summaryTable.row();
-            addSummaryItem(summaryTable, item.uiIcon, cur, rawMax, false);
-            count++;
-        }
-
-        for (Liquid liq : content.liquids()) {
-            float rawMax = lastRawSumMaxL.get(liq, 0);
-            float cur = sumCurL_EMA.get(liq, 0);
-            if (Math.abs(cur) < 0.01f && Math.abs(rawMax) < 0.01f) continue;
-
-            if (count > 0 && count % maxInRow == 0) summaryTable.row();
-            addSummaryItem(summaryTable, liq.uiIcon, cur, rawMax, false);
-            count++;
+        if(removeBuffer.size > 0){
+            for(int i = 0; i < removeBuffer.size; i++) rowKeys.remove(removeBuffer.get(i));
+            structureDirty = true;
         }
     }
 
-    private void rebuildUI() {
+    private void computeSummary(){
+        sumCur.clear();
+        sumMax.clear();
+        IntSet.IntSetIterator it = rowKeys.iterator();
+        while(it.hasNext){
+            int key = it.next();
+            BlockStat st = stats.get(key >>> 13);
+            if(st == null) continue;
+            int flow = key & flowMask;
+            float sign = (flow & inputBit) != 0 ? -1f : 1f;
+            int ck = flow & ~inputBit;
+            sumCur.increment(ck, 0f, sign * st.cur.get(flow, 0f));
+            sumMax.increment(ck, 0f, sign * st.max.get(flow, 0f));
+        }
+    }
+
+    //endregion
+    //region UI
+
+    private void rebuildUI(){
         contentTable.clear();
-        if (statsMap.isEmpty()) { summaryTable.clear(); return; }
+        rows.clear();
+        headers.clear();
+        rebuildSummary();
 
-        computeSummaryEMA();
-        rebuildSummaryTableOnly();
+        sortBuffer.clear();
+        IntSet.IntSetIterator it = rowKeys.iterator();
+        while(it.hasNext) sortBuffer.add(it.next());
+        sortBuffer.sort();
 
-        for (var entry : statsMap.entries()) {
-            Block block = entry.key;
-            BlockStat st = entry.value;
+        int i = 0;
+        while(i < sortBuffer.size){
+            int blockId = sortBuffer.get(i) >>> 13;
+            int start = i;
+            while(i < sortBuffer.size && (sortBuffer.get(i) >>> 13) == blockId) i++;
+            int end = i;
 
+            Block block = content.block(blockId);
             contentTable.table(Styles.black3, t -> {
                 t.left().defaults().left();
-                t.table(titleRow -> {
-                    titleRow.image(block.uiIcon).size(20).padRight(4);
-                    titleRow.add(block.localizedName + " [lightgray]x" + st.count).growX().left();
-                }).width(tableWidth - 20).row();
 
-                if(st.maxPower > 0.1f) drawStatRow(t, null, "Power", st.curPower, st.maxPower, true);
-                for(var e : st.maxItems.entries()) if(e.value > 0.0001f) drawStatRow(t, e.key, e.key.localizedName, st.curItems.get(e.key, 0), e.value, false);
-                for(var e : st.maxLiquids.entries()) if(e.value > 0.0001f) drawStatRow(t, e.key, e.key.localizedName, st.curLiquids.get(e.key, 0), e.value, false);
+                HeaderRef header = new HeaderRef();
+                header.block = block;
+                t.table(title -> {
+                    title.left();
+                    title.image(block.uiIcon).size(20f).padRight(4f);
+                    title.add(block.localizedName).left();
+                    header.count = title.add("").left().padLeft(4f).color(Color.lightGray).get();
+                }).growX().padBottom(2f).row();
+                headers.add(header);
 
-                t.image().growX().height(1f).color(Color.darkGray).pad(2).row();
-
-                for(var e : st.maxItems.entries()) if(e.value < -0.0001f) drawStatRow(t, e.key, e.key.localizedName, st.curItems.get(e.key, 0), e.value, false);
-                for(var e : st.maxLiquids.entries()) if(e.value < -0.0001f) drawStatRow(t, e.key, e.key.localizedName, st.curLiquids.get(e.key, 0), e.value, false);
-                if(st.maxPower < -0.1f) drawStatRow(t, null, "Power", st.curPower, st.maxPower, true);
-
-            }).growX().padBottom(8).row();
+                boolean dividerDone = false;
+                for(int j = start; j < end; j++){
+                    int flow = sortBuffer.get(j) & flowMask;
+                    boolean input = (flow & inputBit) != 0;
+                    if(input && !dividerDone){
+                        dividerDone = true;
+                        if(j > start) t.image().growX().height(1f).color(Color.darkGray).pad(2f).row();
+                    }
+                    addRow(t, block, flow);
+                }
+            }).growX().padBottom(6f).row();
         }
     }
 
-    private void drawStatRow(Table t, UnlockableContent icon, String name, float cur, float max, boolean isPower) {
-        if(Math.abs(cur) < 0.01f && Math.abs(max) < 0.01f) return;
+    private void addRow(Table t, Block block, int flow){
+        int ck = flow & ~inputBit;
+        boolean input = (flow & inputBit) != 0;
+        UnlockableContent c = contentOf(ck);
+
+        RowRef ref = new RowRef();
+        ref.block = block;
+        ref.flow = flow;
+
         t.table(r -> {
-            if(icon != null) r.image(icon.uiIcon).size(16).padLeft(12).padRight(4);
-            else r.add("").width(20).padLeft(12);
+            r.left();
+            if(c != null) r.image(c.uiIcon).size(16f).padLeft(6f).width(colIcon - 6f);
+            else r.image(Icon.power).color(Pal.power).size(16f).padLeft(6f).width(colIcon - 6f);
 
-            r.add(name).width(colName - 36).fontScale(0.85f).ellipsis(true).left();
+            Label name = r.add(c != null ? c.localizedName : "Power").width(colName).left().padLeft(4f).get();
+            name.setFontScale(0.85f);
+            name.setEllipsis(true);
 
-            r.add(isPower ? formatPower(cur) : format(cur)).width(colVal).center();
-            r.add(isPower ? formatPower(max) : format(max)).width(colVal).center();
+            ref.cur = valueLabel(r);
+            ref.max = valueLabel(r);
 
-            r.table(req -> addRequirementIcons(req, icon, max)).width(colReq).center();
-        }).height(27f).row();
+            r.table(req -> {
+                req.left();
+                Seq<Producer> list = input ? producers.get(ck) : null;
+                if(list == null || list.isEmpty()) return;
+                ref.reqs = list;
+                ref.reqLabels = new Label[list.size];
+                for(int i = 0; i < list.size; i++){
+                    Producer p = list.get(i);
+                    req.image(p.block.uiIcon).size(14f).padRight(1f);
+                    Label l = req.add("").left().padRight(6f).get();
+                    l.setFontScale(0.7f);
+                    ref.reqLabels[i] = l;
+                }
+            }).width(colReq).left().padLeft(10f);
+        }).growX().height(24f).row();
+
+        rows.add(ref);
     }
-    private void addSummaryItem(Table table, TextureRegion icon, float cur, float max, boolean isPower) {
-        table.table(t -> {
-            t.image(icon).size(16).padRight(2);
 
-            float w = 65f;
-            t.add(isPower ? formatPower(cur) : format(cur)).width(w).right();
-            t.add("[gray]/").width(20f).left();
-            t.add(isPower ? formatPower(max) : format(max)).width(w).left();
-        }).padRight(10f).padBottom(2f);
+    private static Label valueLabel(Table r){
+        Label l = r.add("").width(colVal).get();
+        l.setAlignment(Align.right);
+        return l;
     }
 
-    private void addRequirementIcons(Table t, Object content, float rate) {
-        if (rate >= -0.01f) return;
-        float abs = Math.abs(rate);
-        t.left().defaults().left().padRight(3);
+    private void rebuildSummary(){
+        summaryTable.clear();
+        summaries.clear();
+        summaryTable.left().defaults().left();
 
-        if (content instanceof Item item) {
-            if (item == Items.copper || item == Items.lead || item == Items.sand || item == Items.coal || item == Items.scrap) {
-                addReq(t, Blocks.mechanicalDrill, abs / getDrillSpeed(Blocks.mechanicalDrill, item));
-                addReq(t, Blocks.pneumaticDrill,  abs / getDrillSpeed(Blocks.pneumaticDrill, item));
-                addReq(t, Blocks.laserDrill,      abs / getDrillSpeed(Blocks.laserDrill, item));
-                addReq(t, Blocks.blastDrill,      abs / getDrillSpeed(Blocks.blastDrill, item));
-            }
-            if (item == Items.titanium) {
-                addReq(t, Blocks.pneumaticDrill,  abs / getDrillSpeed(Blocks.pneumaticDrill, item));
-                addReq(t, Blocks.laserDrill,      abs / getDrillSpeed(Blocks.laserDrill, item));
-                addReq(t, Blocks.blastDrill,      abs / getDrillSpeed(Blocks.blastDrill, item));
-                addReq(t, Blocks.separator, abs / 0.285f);
-                addReq(t, Blocks.disassembler, abs / 0.8f);
-            }
-            if (item == Items.thorium) {
-                addReq(t, Blocks.laserDrill,      abs / getDrillSpeed(Blocks.laserDrill, item));
-                addReq(t, Blocks.blastDrill,      abs / getDrillSpeed(Blocks.blastDrill, item));
-                addReq(t, Blocks.disassembler, abs / 0.8f);
-            }
-            if (item == Items.copper) {
-                addReq(t, Blocks.separator, abs / 0.714f);
-            }
-            if (item == Items.lead) {
-                addReq(t, Blocks.separator, abs / 0.428f);
-            }
-            if (item == Items.coal) {
-                addReq(t, Blocks.coalCentrifuge, abs / 2.0f);
-            }
-            if (item == Items.sand) {
-                addReq(t, Blocks.pulverizer, abs / 1.5f);
-                addReq(t, Blocks.disassembler, abs / 1.6f);
-            }
-            if (item == Items.sporePod) {
-                addReq(t, Blocks.cultivator, abs / 0.6f);
-            }
-            if (item == Items.silicon){
-                addReq(t, Blocks.siliconSmelter, abs / 1.5f);
-                addReq(t, Blocks.siliconCrucible, abs / 5.333f);
-            }
-            if (item == Items.graphite){
-                addReq(t, Blocks.graphitePress, abs / 0.666f);
-                addReq(t, Blocks.multiPress, abs / 4f);
-                addReq(t, Blocks.separator, abs / 0.285f);
-                addReq(t, Blocks.disassembler, abs / 0.8f);
-            }
-            if (item == Items.metaglass) {
-                addReq(t, Blocks.kiln, abs / 2f);
-            }
-            if (item == Items.plastanium) {
-                addReq(t, Blocks.plastaniumCompressor, abs / 1f);
-            }
-            if (item == Items.phaseFabric) {
-                addReq(t, Blocks.phaseWeaver, abs / 0.5f);
-            }
-            if (item == Items.surgeAlloy) {
-                addReq(t, Blocks.surgeSmelter, abs / 0.8f);
-            }
-            if (item == Items.pyratite) {
-                addReq(t, Blocks.pyratiteMixer, abs / 0.75f);
-            }
-            if (item == Items.blastCompound) {
-                addReq(t, Blocks.blastMixer, abs / 0.75f);
-            }
+        IntSeq keys = new IntSeq();
+        for(var e : sumMax.entries()) keys.add(e.key);
+        for(var e : sumCur.entries()) if(!sumMax.containsKey(e.key)) keys.add(e.key);
+        keys.sort();
 
-        } else if (content instanceof Liquid liq) {
-            if (liq == Liquids.water || liq == Liquids.oil || liq == Liquids.cryofluid || liq == Liquids.slag) {
-                addReq(t, Blocks.mechanicalPump, abs / 7f);
-                addReq(t, Blocks.rotaryPump, abs / 48f);
-                addReq(t, Blocks.impulsePump, abs / 118.799f);
-            }
-            if (liq == Liquids.cryofluid) {
-                addReq(t, Blocks.cryofluidMixer, abs / 12.0f);
-            }
-            if (liq == Liquids.oil) {
-                addReq(t, Blocks.oilExtractor, abs / 15.0f);
-                addReq(t, Blocks.sporePress, abs / 18.0f);
-            }
-            if (liq == Liquids.water) {
-                addReq(t, Blocks.waterExtractor, abs / 7f);
-            }
+        int perRow = 4;
+        for(int i = 0; i < keys.size; i++){
+            int ck = keys.get(i);
+            if(i > 0 && i % perRow == 0) summaryTable.row();
+
+            SummaryRef ref = new SummaryRef();
+            ref.ck = ck;
+            UnlockableContent c = contentOf(ck);
+            summaryTable.table(t -> {
+                if(c != null) t.image(c.uiIcon).size(16f).padRight(2f);
+                else t.image(Icon.power).color(Pal.power).size(16f).padRight(2f);
+                ref.cur = t.add("").width(62f).get();
+                ref.cur.setAlignment(Align.right);
+                t.add("[gray]/").width(12f).center();
+                ref.max = t.add("").width(62f).left().get();
+            }).padRight(10f).padBottom(2f);
+            summaries.add(ref);
         }
     }
-    private float getDrillSpeed(Block block, Item item) {
-        if (!(block instanceof Drill drill)) return 0.0001f;
-        float timePerItem = drill.getDrillTime(item);
-        return (60f / timePerItem) * (drill.size * drill.size);
-    }
 
-    private void addReq(Table t, Block b, float val) {
-        if(val < 0.0001f) return;
-        t.table(ttt->{
-            ttt.image(b.uiIcon).size(14);
-            ttt.add(Strings.fixed(val, 1)).fontScale(0.7f).color(Color.lightGray).padRight(3);
-            if (b instanceof Drill drill && drill.liquidBoostIntensity > 1f) {
-                ttt.row();
-                ttt.image(Liquids.water.uiIcon).size(12).padRight(2);
-                float boostedVal = val / drill.liquidBoostIntensity;
-                ttt.add(Strings.fixed(boostedVal, 1)).fontScale(0.7f).color(Pal.accent);
+    private void updateLabels(){
+        for(HeaderRef h : headers){
+            BlockStat st = stats.get(h.block.id);
+            h.count.setText("x" + (st == null ? 0 : st.count));
+        }
+
+        for(RowRef r : rows){
+            BlockStat st = stats.get(r.block.id);
+            boolean input = (r.flow & inputBit) != 0;
+            boolean power = (r.flow & ~inputBit) == powerOut;
+            float sign = input ? -1f : 1f;
+            float cur = st == null ? 0f : st.cur.get(r.flow, 0f);
+            float max = st == null ? 0f : st.max.get(r.flow, 0f);
+
+            r.cur.setText(format(sign * cur, power));
+            r.max.setText(format(sign * max, power));
+
+            if(r.reqLabels != null){
+                for(int i = 0; i < r.reqLabels.length; i++){
+                    Producer p = r.reqs.get(i);
+                    float need = max / p.rate;
+                    String text = Strings.fixed(need, 1);
+                    if(p.boost > 1.001f) text += " [accent](" + Strings.fixed(need / p.boost, 1) + ")";
+                    r.reqLabels[i].setText(text);
+                }
             }
-        });
+        }
 
+        for(SummaryRef s : summaries){
+            boolean power = s.ck == powerOut;
+            s.cur.setText(format(sumCur.get(s.ck, 0f), power));
+            s.max.setText(format(sumMax.get(s.ck, 0f), power));
+        }
     }
 
-    private String format(float val) {
-        String color = val > 0.05f ? "[green]+" : (val < -0.05f ? "[scarlet]" : "[gray]");
-        float absV = Math.abs(val);
-        if (absV >= 1000) return color + Strings.fixed(val / 1000f, 1) + "k";
-        return color + Strings.fixed(val, 1);
+    private static String format(float val, boolean power){
+        float abs = Math.abs(val);
+        String color;
+        if(abs < (power ? 0.05f : 0.005f)) return "[gray]0";
+        if(val > 0) color = power ? "[#f3e979]+" : "[green]+";
+        else color = "[scarlet]";
+
+        if(abs >= 1000f) return color + Strings.fixed(val / 1000f, 1) + "k";
+        if(power) return color + Strings.fixed(val, abs >= 10f ? 0 : 1);
+        return color + Strings.fixed(val, abs >= 100f ? 0 : abs >= 1f ? 1 : 2);
     }
 
-    private String formatPower(float val) {
-        String color = val > 0.1f ? "[#f3e979]+" : (val < -0.1f ? "[scarlet]" : "[gray]");
-        float absV = Math.abs(val);
-        if (absV >= 1000) return color + Strings.fixed(val / 1000f, 1) + "k";
-        return color + Strings.fixed(val, 0);
+    //endregion
+    //region producers ("Required")
+
+    /** Строит справочник "кто и с какой скоростью производит ресурс" по доступным на карте блокам. */
+    private void rebuildProducers(){
+        producersDirty = false;
+        producers.clear();
+
+        ObjectSet<Item> minable = new ObjectSet<>();
+        ObjectSet<Liquid> pumpable = new ObjectSet<>();
+        for(Block block : content.blocks()){
+            if(!(block instanceof Floor floor)) continue;
+            if(floor.itemDrop != null) minable.add(floor.itemDrop);
+            if(floor.liquidDrop != null) pumpable.add(floor.liquidDrop);
+        }
+
+        for(Block block : content.blocks()){
+            if(!block.isVisible() || !block.environmentBuildable() || !block.supportsEnv(state.rules.env)) continue;
+
+            if(block instanceof Drill d){
+                float boost = d.liquidBoostIntensity > 1f && d.findConsumer(c -> c.booster) != null ? d.liquidBoostIntensity : 1f;
+                for(Item item : minable){
+                    if(item.hardness > d.tier || (d.blockedItems != null && d.blockedItems.contains(item))) continue;
+                    addProducer(ck(kindItem, item.id), block, 60f / d.getDrillTime(item) * d.size * d.size, boost);
+                }
+            }else if(block instanceof SolidPump sp){
+                float base = sp.baseEfficiency > 0f ? sp.baseEfficiency : 1f;
+                if(sp.result != null) addProducer(ck(kindLiquid, sp.result.id), block, sp.pumpAmount * base * 60f, 1f);
+            }else if(block instanceof Pump p){
+                for(Liquid liquid : pumpable){
+                    addProducer(ck(kindLiquid, liquid.id), block, p.pumpAmount * p.size * p.size * 60f, 1f);
+                }
+            }else if(block instanceof GenericCrafter gc){
+                if(gc.outputItems != null){
+                    for(ItemStack s : gc.outputItems) addProducer(ck(kindItem, s.item.id), block, s.amount * 60f / gc.craftTime, 1f);
+                }
+                if(gc.outputLiquids != null){
+                    for(LiquidStack s : gc.outputLiquids) addProducer(ck(kindLiquid, s.liquid.id), block, s.amount * 60f, 1f);
+                }
+            }else if(block instanceof Separator sep){
+                float total = 0f;
+                for(ItemStack s : sep.results) total += s.amount;
+                for(ItemStack s : sep.results) addProducer(ck(kindItem, s.item.id), block, s.amount / total * 60f / sep.craftTime, 1f);
+            }
+
+            if(block instanceof ConsumeGenerator cg && cg.outputLiquid != null){
+                addProducer(ck(kindLiquid, cg.outputLiquid.liquid.id), block, cg.outputLiquid.amount * 60f, 1f);
+            }
+            if(block instanceof PowerGenerator pg && pg.powerProduction > 0f){
+                addProducer(powerOut, block, pg.powerProduction * 60f, 1f);
+            }
+        }
+
+        for(var e : producers.entries()){
+            Seq<Producer> list = e.value;
+            list.sort(p -> p.block.id);
+            if(list.size > maxProducers) list.truncate(maxProducers);
+        }
+    }
+
+    private void addProducer(int ck, Block block, float rate, float boost){
+        if(rate <= eps) return;
+        Seq<Producer> list = producers.get(ck);
+        if(list == null) producers.put(ck, list = new Seq<>());
+        list.add(new Producer(block, rate, boost));
+    }
+
+    //endregion
+
+    private static int ck(int kind, int id){
+        return (kind << 10) | (id & 1023);
+    }
+
+    private static @Nullable UnlockableContent contentOf(int ck){
+        int kind = (ck >> 10) & 3, id = ck & 1023;
+        return switch(kind){
+            case kindItem -> content.item(id);
+            case kindLiquid -> content.liquid(id);
+            default -> null;
+        };
     }
 }

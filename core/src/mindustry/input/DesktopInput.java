@@ -24,6 +24,7 @@ import mindustry.client.antigrief.*;
 import mindustry.client.communication.*;
 import mindustry.client.fallen.CustomBuildLogic;
 import mindustry.client.fallen.HistoryRenderer;
+import mindustry.client.fallen.UnitSchemBuilder;
 import mindustry.client.navigation.*;
 import mindustry.client.navigation.waypoints.*;
 import mindustry.client.ui.*;
@@ -94,6 +95,7 @@ public class DesktopInput extends InputHandler{
     private float buildPlanMouseOffsetX, buildPlanMouseOffsetY;
     private boolean changedCursor, pressedCommandRect;
 
+    public static boolean mobileMode = Core.settings.getBool("mobilemovement", false);
 
     // Client Vars
     private long lastShiftZ;
@@ -456,13 +458,11 @@ public class DesktopInput extends InputHandler{
                 }
 
                 if (input.keyTap(Binding.autoTransfer)) {
-                    AutoTransfer.enabled ^= true;
-                    settings.put("autotransfer", AutoTransfer.enabled);
-                    new Toast(1).add(bundle.get("client.autotransfer") + ": " + bundle.get(AutoTransfer.enabled ? "mod.enabled" : "mod.disabled"));
+                    PanelFragment.toggleAutoTransfer();
                 } else if(input.keyTap(Binding.toggleAutoTarget) && (selectPlans.isEmpty() || !input.keyTap(Binding.schematicFlipY))){
                     player.shooting = false;
-                    settings.put("autotarget", !settings.getBool("autotarget"));//smarttargeting
-                    new Toast(1).add(bundle.get("setting.autotarget.name") + ": " + bundle.get((settings.getBool("autotarget") ? "mod.enabled" : "mod.disabled")));
+                    settings.put("smarttargeting", !settings.getBool("smarttargeting"));//smarttargeting
+                    new Toast(1).add(bundle.get("setting.autotarget.name") + ": " + bundle.get((settings.getBool("smarttargeting") ? "mod.enabled" : "mod.disabled")));
                 }
 
                 boolean schematicFlip = selectPlans.any() && input.keyTap(Binding.schematicFlipX);
@@ -561,13 +561,13 @@ public class DesktopInput extends InputHandler{
         }
 
         if(!locked){
-            if(((player.dead() || state.isPaused() || detached) && !ui.chatfrag.shown()) && !scene.hasField() && !scene.hasDialog()){
+            if(((player.dead() || state.isPaused() || detached || mobileMode) && !ui.chatfrag.shown()) && !scene.hasField() && !scene.hasDialog()){
                 if(input.keyDown(Binding.mouseMove)){
                     panCam = true;
                 }
 
                 Core.camera.position.add(Tmp.v1.setZero().add(Core.input.axis(Binding.moveX), Core.input.axis(Binding.moveY)).nor().scl(camSpeed));
-            }else if((!player.dead() || spectating != null) && !panning){
+            }else if((!player.dead() || spectating != null) && !panning && !mobileMode){
                 //TODO do not pan
                 Team corePanTeam = state.won ? state.rules.waveTeam : player.team();
                 Position coreTarget = state.gameOver && !state.rules.pvp && corePanTeam.data().lastCore != null ? corePanTeam.data().lastCore : null;
@@ -814,6 +814,10 @@ public class DesktopInput extends InputHandler{
             if(Core.input.keyTap(Binding.research) && state.isCampaign()) ui.research.toggle();
             if(Core.input.keyTap(Binding.schematicBrowser)) ui.toggleSchematicBrowser();
             else if(Core.input.keyTap(Binding.schematicMenu)) ui.toggleSchematicMenu();
+
+            if(Core.input.keyTap(Binding.toggle_fd_panel)){
+                Core.settings.put("fdpanel-hidden", !Core.settings.getBool("fdpanel-hidden", false));
+            }
 
             if(Core.input.keyTap(Binding.toggleBlockStatus)){
                 Core.settings.put("blockstatus", !Core.settings.getBool("blockstatus"));
@@ -1094,7 +1098,10 @@ public class DesktopInput extends InputHandler{
             if(Core.input.keyDown(Binding.breakBlock)){
                 mode = none;
             }else if(selectPlans.any()){
-                if(Core.settings.getBool("placeSchematicWithCleanup")){
+                if(UnitSchemBuilder.armed){
+                    UnitSchemBuilder.launch(selectPlans);
+                    selectPlans.clear();
+                } else if(Core.settings.getBool("placeSchematicWithCleanup")){
                     CustomBuildLogic.placeSchematicWithCleanup(selectPlans);
                 } else {
                 flushPlans(
@@ -1434,14 +1441,31 @@ public class DesktopInput extends InputHandler{
         }
         boolean boosted = (unit instanceof Mechc && unit.isFlying());
 
-        if(settings.getBool("detach-camera")){
+        // --- 1. РАСЧЕТ ВЕКТОРА ДВИЖЕНИЯ (MOVEMENT) ---
+        if(mobileMode || settings.getBool("detach-camera")){
             Vec2 targetPos = camera.position;
+            float attractDst = 15f;
 
+            // Направление к центру камеры
             movement.set(targetPos).sub(player).limit(speed);
 
-            if(player.within(targetPos, 15f)){
+            // Плавный доворот угла движения
+            if(!unit.vel.isZero()){
+                movement.setAngle(Mathf.slerp(movement.angle(), unit.vel.angle(), 0.05f));
+            }
+
+            // Остановка около центра
+            if(player.within(targetPos, attractDst)){
                 movement.setZero();
                 unit.vel.approachDelta(Vec2.ZERO, unit.speed() * unit.type().accel / 2f);
+            }
+
+            // Авто-буст
+            Rect rect = Tmp.r3;
+            unit.hitbox(rect);
+            rect.grow(4f);
+            if(unit.type.canBoost){
+                player.boosting = collisions.overlapsTile(rect, EntityCollisions::solid) || !unit.within(targetPos, 85f);
             }
         }else{
             movement.set(xa, ya).nor().scl(speed);
@@ -1451,6 +1475,7 @@ public class DesktopInput extends InputHandler{
         }
         if(!moved && !movement.isZero()) moved = true;
 
+        // --- 2. ПРИМЕНЕНИЕ ДВИЖЕНИЯ И ПОВОРОТ ЮНИТА ---
         if(!Navigation.isFollowing()){
             float mouseAngle = Angles.mouseAngle(unit.x, unit.y);
             boolean aimCursor = omni && player.shooting && unit.type.hasWeapons() && unit.type.faceTarget/* && !boosted*/;
@@ -1464,9 +1489,8 @@ public class DesktopInput extends InputHandler{
 
             unit.aim(input.mouseWorldX(), input.mouseWorldY(), true);
 
-            if(!ignoreKeys){
+            if(!ignoreKeys && !mobileMode){ // ручной буст только если не в mobileMode
                 if(settings.getBool("unitboosthold", true)){
-                    // If auto-boost, invert the behavior of the boost key
                     player.boosting = unit.type.canBoost && Core.settings.getBool("autoboost") ^ input.keyDown(Binding.boost);
                 }else if(input.keyTap(Binding.boost)){
                     player.boosting = unit.type.canBoost && !player.boosting;

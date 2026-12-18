@@ -1,11 +1,14 @@
 package mindustry.client.fallen.miners;
 
 import arc.Core;
+import arc.math.Mathf;
+import arc.math.geom.Vec2;
 import arc.struct.FloatSeq;
 import arc.struct.IntSeq;
+import arc.struct.ObjectMap;
 import arc.struct.Seq;
 import arc.util.Log;
-import arc.util.Time;
+import arc.util.Nullable;
 import mindustry.Vars;
 import mindustry.gen.Building;
 import mindustry.gen.Groups;
@@ -20,11 +23,10 @@ import static mindustry.Vars.player;
 // При загрузке карты один раз сканируем все тайлы и собираем "жилы" -
 // связные области одного ресурса (flood fill по drop() тайла).
 // Каждый цикл ИИ обновляем угрозу: пушка врага = турель в радиусе её стрельбы.
-// Жила "доступна", если в ней есть свободные (не занятые постройками) тайлы
-// и (при включённой защите) её образцы не простреливаются врагом.
-// Ресурс без доступных жил исключается из распределения квот,
-// а юнитам, которых отправляют к простреливаемой руде, даётся отвод
-// к ближайшей безопасной жиле того же ресурса.
+// Жилы (freeTiles/threatened) используют другие ИИ - PolyMinerAI в клиенте.
+// Ресурс участвует в квотах MinersFDAI, если у какого-то ядра есть руда, которую найдёт ванильный
+// MinerAI (ближайший к ядру тайл без постройки). При включённой защите этот тайл и прямой путь
+// ядро -> тайл ещё и не должны проходить через зону огня.
 
 public class OreSafety {
 
@@ -48,8 +50,6 @@ public class OreSafety {
     public static float turretSafeRadius = Core.settings.getFloat("fdmai-turrad", 3f);
     public static float spawnSafeRadius = Core.settings.getFloat("fdmai-spawnrad", 10f);
 
-    /** Доля пути под огнём, выше которой полёт к жиле считается опасным. */
-    private static final float PATH_BLOCKED_FRACTION = 0.1f;
     /** Максимум точек-образцов на жилу. */
     private static final int MAX_SAMPLES = 28;
     /** Шаг проверки линии пути, в пикселях. */
@@ -60,17 +60,21 @@ public class OreSafety {
     private static final int MAX_CLUSTER_TILES = 64;
     /** Максимальный радиус жилы от стартовой точки (в тайлах). */
     private static final int MAX_CLUSTER_RADIUS = 10;
+    /**
+     * Насколько дальше края зоны огня ставится точка отхода, в пикселях (6 тайлов).
+     * Не меньше радиуса "долетел" у паники (MinersFDAI.RETREAT_ARRIVE_DIST): иначе юнит считается
+     * долетевшим, ещё находясь в зоне, и паника повторяет ему команду отхода.
+     */
+    private static final float ESCAPE_MARGIN = 48f;
+
+    /** Кэш isCoreOreSafe на один цикл: ядро -> ресурс -> безопасно. Сбрасывается в refreshThreat. */
+    private static final ObjectMap<Building, ObjectMap<Item, Boolean>> coreOreSafeCache = new ObjectMap<>();
 
     static final Seq<Cluster> clusters = new Seq<>();
     /** Вражеские пушки тройками [x, y, радиус+запас], обновляется раз в цикл ИИ. */
     private static final FloatSeq dangerTilesData = new FloatSeq();
 
     private OreSafety() {}
-
-    public static void reset() {
-        clusters.clear();
-        dangerTilesData.clear();
-    }
 
 
     // ================== СКАНИРОВАНИЕ ЖИЛ ==================
@@ -176,6 +180,7 @@ public class OreSafety {
     /** Обновляет список вражеских пушек/зон и пересчитывает угрозу/свободность жил. Раз в цикл ИИ. */
     public static void refreshThreat(boolean enabled) {
         dangerTilesData.clear();
+        coreOreSafeCache.clear();
         if (enabled) {
             // --- 1. СБОР ПУШЕК ---
             if (player != null) {
@@ -216,41 +221,79 @@ public class OreSafety {
 
     /** Находится ли тайл под огнём вражеских пушек. */
     public static boolean isThreatened(float x, float y) {
+        return threatIndex(x, y) >= 0;
+    }
+
+    /** Индекс в dangerTilesData первой зоны огня, накрывающей точку, или -1. */
+    private static int threatIndex(float x, float y) {
         float[] d = dangerTilesData.items;
         for (int i = 0; i < dangerTilesData.size; i += 3) {
             float dx = x - d[i], dy = y - d[i + 1];
             float r = d[i + 2];
             if (dx * dx + dy * dy <= r * r){
-                return true;
+                return i;
             }
         }
-        return false;
+        return -1;
+    }
+
+    /** Доля прямого пути (from -> to), проходящая через зону огня, от 0 до 1. */
+    public static float dangerFraction(float fromX, float fromY, float toX, float toY) {
+        float dist = Mathf.dst(fromX, fromY, toX, toY);
+        int steps = Math.min(MAX_PATH_SAMPLES, Math.max(2, (int) (dist / PATH_STEP)));
+        int blocked = 0;
+        for (int i = 0; i <= steps; i++) {
+            float t = i / (float) steps;
+            if (isThreatened(fromX + (toX - fromX) * t, fromY + (toY - fromY) * t)) blocked++;
+        }
+        return blocked / (float) (steps + 1);
+    }
+
+    /** Длина участка прямого пути под огнём, в пикселях. */
+    public static float exposure(float fromX, float fromY, float toX, float toY) {
+        return dangerFraction(fromX, fromY, toX, toY) * Mathf.dst(fromX, fromY, toX, toY);
+    }
+
+    /**
+     * Ближайшая точка вне зоны огня: от центра накрывающей зоны наружу, на ESCAPE_MARGIN за её край.
+     * Если зоны перекрываются - повторяем для следующей. null, если выбраться так не получилось.
+     */
+    public static @Nullable Vec2 escapePoint(float x, float y) {
+        float px = x, py = y;
+        float[] d = dangerTilesData.items;
+        for (int iter = 0; iter < 4; iter++) {
+            int i = threatIndex(px, py);
+            if (i < 0) return new Vec2(px, py);
+
+            float dx = px - d[i], dy = py - d[i + 1];
+            float len = Mathf.len(dx, dy);
+            if (len < 0.001f) {
+                dx = 1f;
+                dy = 0f;
+                len = 1f;
+            }
+            float out = d[i + 2] + ESCAPE_MARGIN;
+            px = Mathf.clamp(d[i] + dx / len * out, 0f, Vars.world.unitWidth());
+            py = Mathf.clamp(d[i + 1] + dy / len * out, 0f, Vars.world.unitHeight());
+        }
+        return isThreatened(px, py) ? null : new Vec2(px, py);
     }
 
     // ================== ЗАПРОСЫ ==================
 
     /**
-     * Глобальная проверка: есть ли на карте ХОТЯ БЫ ОДНО ядро,
-     * у которого ближайшая жила этого ресурса БЕЗОПАСНА.
+     * Глобальная проверка: есть ли ХОТЯ БЫ ОДНО ядро, юниты которого могут копать этот ресурс.
+     * Без защиты - у ядра есть руда, которую найдёт ванильный MinerAI (тайл без постройки:
+     * руда под конвейерами и прочим не копается). С защитой - эта руда ещё и безопасна.
      */
     public static boolean itemAvailable(Item item, boolean safetyEnabled) {
         if (player == null || player.team() == null) return false;
-        var cores = player.team().cores();
-        if (cores.isEmpty()) return false;
 
-        if (!safetyEnabled) {
-            // Если безопасность выключена — смотрим просто физическое наличие
-            for (Cluster c : clusters) {
-                if (c.item == item && c.freeTiles) return true;
+        for (Building core : player.team().cores()) {
+            if (safetyEnabled ? isCoreOreSafe(core, item) : Vars.indexer.findClosestOre(core.x, core.y, item) != null) {
+                return true;
             }
-            return false;
         }
-
-        // Ищем, есть ли хоть одно ядро с безопасной ближайшей рудой
-        for (Building core : cores) {
-            if (isCoreOreSafe(core, item)) return true;
-        }
-
         return false;
     }
 
@@ -266,79 +309,55 @@ public class OreSafety {
         return isCoreOreSafe(nearestCore, item);
     }
 
-    /** Вспомогательный метод: проверяет, безопасна ли ближайшая жила ресурса от конкретного ядра */
+    /**
+     * Безопасна ли руда для юнитов этого ядра. Ванильный MinerAI летает между ядром и
+     * ближайшим к ядру тайлом руды (indexer.findClosestOre от ядра) по прямой - поэтому
+     * проверяем именно этот тайл и весь путь до него: на пути не должно быть ни одной точки под огнём
+     * (запас turretSafeRadius уже заложен в радиус зон). Результат кэшируется до следующего refreshThreat.
+     */
     public static boolean isCoreOreSafe(Building core, Item item) {
-        Cluster nearest = nearestCluster(core, item);
+        ObjectMap<Item, Boolean> byItem = coreOreSafeCache.get(core);
+        if (byItem == null) {
+            byItem = new ObjectMap<>();
+            coreOreSafeCache.put(core, byItem);
+        }
+        Boolean cached = byItem.get(item);
+        if (cached != null) return cached;
 
-        // Если жилы нет вообще или ближайшая к ядру жила простреливается — небезопасно.
-        // GL: юниты возят руду между ядром и жилой, поэтому и дорога туда-обратно не должна идти через огонь.
-        return nearest != null && !nearest.threatened && pathSafe(core.x, core.y, nearest.x, nearest.y);
+        Tile ore = Vars.indexer.findClosestOre(core.x, core.y, item);
+        boolean safe = ore != null
+                && !isThreatened(ore.worldx(), ore.worldy())
+                && dangerFraction(core.x, core.y, ore.worldx(), ore.worldy()) <= 0f;
+        byItem.put(item, safe);
+        return safe;
     }
 
-    /** Жила ресурса, ближайшая к ядру: именно её копает ванильный MinerAI. */
-    static Cluster nearestCluster(Building core, Item item) {
+    /**
+     * Ближайшая к точке (x, y) НЕ простреливаемая жила ресурса со свободными тайлами.
+     * Используется другими ИИ (например, PolyMinerAI) для выбора безопасной цели копки
+     * и для сравнения нескольких ядер между собой по дистанции до нужной руды.
+     */
+    public static @Nullable Cluster nearestSafeCluster(Item item, float x, float y) {
         Cluster nearest = null;
         float minDst = Float.MAX_VALUE;
 
         for (Cluster c : clusters) {
-            if (c.item != item || !c.freeTiles) continue;
-            float dst = (c.x - core.x) * (c.x - core.x) + (c.y - core.y) * (c.y - core.y);
+            if (c.item != item || !c.freeTiles || c.threatened) continue;
+            float dst = (c.x - x) * (c.x - x) + (c.y - y) * (c.y - y);
             if (dst < minDst) {
                 minDst = dst;
                 nearest = c;
             }
         }
+
         return nearest;
     }
 
-    /**
-     * GL: другая жила того же ресурса. ИИ копки на сервере всегда летит к жиле, ближайшей к ядру, возле которого юнит,
-     * поэтому «другая жила» — это жила у другого ядра. Возвращает ядро, к которому надо перелететь, или null.
-     * Жила должна быть безопасной, ядро не под огнём, а у самой жилы ближайшим должно быть это же ядро,
-     * иначе юнит, долетев до руды, переключится обратно на старое ядро.
-     */
-    public static Building relocationCore(Unit u, Item item) {
-        Building own = u.closestCore();
-        Building best = null;
-        float bestDst = Float.MAX_VALUE;
-        for (Building core : u.team.cores()) {
-            if (core == own || isThreatened(core.x, core.y) || !isCoreOreSafe(core, item)) continue;
-            Cluster vein = nearestCluster(core, item);
-            if (Vars.state.teams.closestCore(vein.x, vein.y, u.team) != core) continue;
-            if (!pathSafe(u.x, u.y, core.x, core.y)) continue;
-            float dst = u.dst2(core);
-            if (dst < bestDst) {
-                bestDst = dst;
-                best = core;
-            }
+    /** Есть ли вообще хоть одна безопасная жила этого ресурса на карте. */
+    public static boolean hasSafeCluster(Item item) {
+        for (Cluster c : clusters) {
+            if (c.item == item && c.freeTiles && !c.threatened) return true;
         }
-        return best;
-    }
-
-    /** GL: safe flight along a straight line: at most PATH_BLOCKED_FRACTION of the samples under fire. */
-    public static boolean pathSafe(float fromX, float fromY, float toX, float toY) {
-        float dist = (float) Math.sqrt((toX - fromX) * (toX - fromX) + (toY - fromY) * (toY - fromY));
-        int steps = Math.min(MAX_PATH_SAMPLES, Math.max(2, (int) (dist / PATH_STEP)));
-        int blocked = 0;
-        for (int i = 0; i <= steps; i++) {
-            float t = i / (float) steps;
-            if (isThreatened(fromX + (toX - fromX) * t, fromY + (toY - fromY) * t)) blocked++;
-        }
-        return blocked / (float) (steps + 1) <= PATH_BLOCKED_FRACTION;
-    }
-
-    /** GL: nearest core of the team that is not under enemy fire, or null. */
-    public static Building nearestSafeCore(Unit u) {
-        Building best = null;
-        float bestDst = Float.MAX_VALUE;
-        for (Building core : u.team.cores()) {
-            if (isThreatened(core.x, core.y)) continue;
-            float dst = u.dst2(core);
-            if (dst < bestDst) {
-                bestDst = dst;
-                best = core;
-            }
-        }
-        return best;
+        return false;
     }
 }

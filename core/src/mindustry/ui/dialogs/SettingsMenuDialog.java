@@ -558,6 +558,8 @@ public class SettingsMenuDialog extends BaseDialog{
         client.checkPref("unitcontrolfragment", false);
         client.checkPref("hidejoinleave", false);
         client.checkPref("placeSchematicWithCleanup", false);
+        client.checkPref("unitbuildmulti", false);
+        client.sliderPref("unitbuildtimeperunit", 10, 5, 60, 5, s -> s + "s");
         client.checkPref("no_collisions", false);
         client.checkPref("unitcontrolalarm", false);
         client.checkPref("unitcontrolselfalarm", false);
@@ -568,13 +570,26 @@ public class SettingsMenuDialog extends BaseDialog{
         client.sliderPref("playerunitdeathalarmhp", 15000, 0, 24000, 50, String::valueOf);
         client.sliderPref("fdpanel-offset", 0, -300, 300, 5, String::valueOf);
         client.sliderPref("buttonsizefdpamel", 30, 10, 70, 5, String::valueOf);
+        client.checkPref("fixpowernooverload", true);
+        client.checkPref("fixpowerfreeslots", false);
+        client.checkPref("logicassist", true);
+        client.sliderPref("logicmemorycols", 10, 2, 15, 1, String::valueOf);
+        client.sliderPref("logicmemorydecimals", 0, 0, 8, 1, String::valueOf);
+        client.checkPref("transportscan", false);
+        client.checkPref("basealert", false);
         client.sliderPref("fadedblockallplayers", 10, 0, 100, 1, String::valueOf);
-        client.checkPref("resetschetags", false);
+        // бывшая галочка resetschetags: включённая переносится в режим "при открытии"
+        client.sliderPref("resetschetagsmode", settings.getBool("resetschetags") ? 1 : 0, 0, 2, 1, i -> "@client.slider.resetschetagsmode." + i);
         //client.checkPref("steal_map", false);
         //client.checkPref("fd_autofill", false);
         client.checkPref("forcechat", false);
+        client.checkPref("alertchat", false);
+        client.checkPref("forcestripcolor", false);
+        client.checkPref("forcestripcolorself", false);
+        client.checkPref("forcestripnickcolor", false);
         client.checkPref("ihateattems", true);
         client.checkPref("assistfixfd", false);
+        client.checkPref("assistskipcombat", true);
         client.checkPref("alarmgriefblocks", false);
         client.sliderPref("alarmgriefblocksbuild", 10, 0, 500, 1, String::valueOf);
         client.sliderPref("alarmgriefblocksbreake", 100, 0, 500, 1, String::valueOf);
@@ -584,6 +599,7 @@ public class SettingsMenuDialog extends BaseDialog{
         client.colorPref("uchatcolor", "ffd37f");
         client.colorPref("uchatgradientstart", "ffd37f");
         client.colorPref("uchatgradientend", "ffffff");
+        client.sliderPref("uchatgradientrnd", 0, 0, 3, i -> "@client.slider.uchatgradientrnd." + i);
         client.addGradientNicknameGenerator();
 
         if (settings.getBool("client-experimentals") || OS.hasProp("policone")) {

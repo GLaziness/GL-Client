@@ -255,6 +255,7 @@ public class Unloader extends Block{
                     from.removeStack(item, 1);
                     dumpingTo.lastUsed = dumpingFrom.lastUsed = 0;
                     unloadTimer -= speed;
+                    mindustry.client.fallen.ThroughputTracker.count(this);
                     lastItem = item;
                     any = true;
                 }else{

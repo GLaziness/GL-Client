@@ -24,7 +24,6 @@ import mindustry.*;
 import mindustry.client.claj.*;
 import mindustry.client.fallen.*;
 import mindustry.client.ui.*;
-import mindustry.client.utils.*;
 import mindustry.editor.*;
 import mindustry.game.EventType.*;
 import mindustry.gen.*;
@@ -64,6 +63,8 @@ public class UI implements ApplicationListener, Loadable{
     public ProductionAnalyzerFrag prodAnalyzer;
     public LogicSearchFrag logicSearchFrag;
     public QuickSchemFrag quickSchemFrag;
+    public TerrainPresetsFrag terrainPresetsFrag;
+    public mindustry.client.fallen.mapgen.OreGenFrag oreGenFrag;
     public PerformanceFragment perffrag;
 
     public WidgetGroup menuGroup, hudGroup;
@@ -244,6 +245,8 @@ public class UI implements ApplicationListener, Loadable{
         prodAnalyzer  = new ProductionAnalyzerFrag();
         logicSearchFrag = new LogicSearchFrag();
         quickSchemFrag = new QuickSchemFrag();
+        terrainPresetsFrag = new TerrainPresetsFrag();
+        oreGenFrag = new mindustry.client.fallen.mapgen.OreGenFrag();
 
         perffrag = new PerformanceFragment();
 
@@ -312,7 +315,8 @@ public class UI implements ApplicationListener, Loadable{
         logicSearchFrag.build(ui.hudGroup);
         favFrag.build(ui.hudGroup);
         quickSchemFrag.build(ui.hudGroup);
-
+        CameraViewFrag.init(ui.hudGroup);
+        terrainPresetsFrag.build(ui.hudGroup);
 
         PanelFragment.startInit();
 

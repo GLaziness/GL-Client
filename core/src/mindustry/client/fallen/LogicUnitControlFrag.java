@@ -15,7 +15,6 @@ import mindustry.ui.*;
 import mindustry.world.blocks.logic.LogicBlock.*;
 import mindustry.client.Spectate;
 
-import static arc.Core.scene;
 import static mindustry.Vars.*;
 
 public class LogicUnitControlFrag extends Table {
@@ -46,11 +45,7 @@ public class LogicUnitControlFrag extends Table {
                     p.top();
                     p.touchable = Touchable.enabled;
                     listTable = p;
-                }).grow().maxHeight(300f).scrollX(false).update(pane -> {
-                    if(scene.getScrollFocus() == pane && !Core.input.shift()){
-                        scene.setScrollFocus(null);
-                    }
-                });
+                }).grow().maxHeight(300f).scrollX(false).update(HoverScroll::update);
 
                 main.update(() -> {
                     //main.translation.x = -Core.settings.getFloat("uicontrolfragoffset", 0f);
@@ -68,23 +63,24 @@ public class LogicUnitControlFrag extends Table {
 
             }).width(tableWidth).margin(4f).touchable(Touchable.enabled);
 
-            cont.visible(() -> state.isGame() &&
-                    Core.settings.getBool("unitcontrolfragment", false) &&
-                    ui.hudfrag.shown
-            );
+            cont.visible(this::shown);
         });
 
-        Events.on(EventType.UnitSpawnEvent.class, event -> rebuild());
+        // UnitSpawnEvent не слушаем: он приходит на каждого юнита волны, и список перестраивался бы сотни раз за кадр
         Events.on(EventType.WorldLoadEvent.class, event -> rebuild());
         Events.run(EventType.Trigger.update, () -> {
-            if(Core.settings.getBool("unitcontrolfragment", false) && timer.get(120)){
+            if(shown() && timer.get(120)){
                 rebuild();
             }
         });
     }
 
+    private boolean shown() {
+        return state.isGame() && Core.settings.getBool("unitcontrolfragment", false) && ui.hudfrag.shown;
+    }
+
     public void rebuild() {
-        if (listTable == null || !state.isGame()) return;
+        if (listTable == null || !shown()) return;
         listTable.clear();
 
         ObjectMap<Building, ObjectIntMap<UnitType>> procData = new ObjectMap<>();
@@ -93,7 +89,8 @@ public class LogicUnitControlFrag extends Table {
         for (Unit unit : Groups.unit) {
             if (unit.controller() instanceof LogicAI lai && lai.controller != null) {
                 Building processor = lai.controller;
-                if (processor.team != player.team()) continue;
+                // юнит ещё помнит уничтоженный процессор, пока не истечёт таймаут управления
+                if (!processor.isValid() || processor.team != player.team()) continue;
 
                 if (!procData.containsKey(processor)) procData.put(processor, new ObjectIntMap<>());
                 procData.get(processor).put(unit.type, procData.get(processor).get(unit.type, 0) + 1);
@@ -134,7 +131,7 @@ public class LogicUnitControlFrag extends Table {
                     }
                 }).growX();
 
-                row.add("[gray](" + (int)(proc.x/8) + "," + (int)(proc.y/8) + ")").fontScale(0.65f).padLeft(4f);
+                row.add("[gray](" + proc.tileX() + "," + proc.tileY() + ")").fontScale(0.65f).padLeft(4f);
 
             }).growX().padBottom(2f).row();
         }

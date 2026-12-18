@@ -278,6 +278,7 @@ class AssistPath(
 
     /** True if an enemy turret that can hit our unit covers (x, y). */
     private fun enemyTurretCovers(x: Float, y: Float): Boolean {
+        if (!Core.settings.getBool("assistavoidturrets", true)) return false // FD's addition: the avoidance can be switched off
         val u = player.unit() ?: return false
         val flying = u.isFlying
         val extra = u.hitSize * 0.5f + tilesize
@@ -335,11 +336,18 @@ class AssistPath(
         return found
     }
 
+    /** FD's addition: only support and core units are worth flying to, combat units fight on their own. */
+    private fun isCombatUnit(unit: mindustry.gen.Unit): Boolean =
+        Core.settings.getBool("assistskipcombat", true) &&
+        !unit.spawnedByCore && unit.type.canAttack && unit.type != mindustry.content.UnitTypes.mono && unit.type != mindustry.content.UnitTypes.poly &&
+        unit.type != mindustry.content.UnitTypes.mega && unit.type != mindustry.content.UnitTypes.quad
+
     private fun handleInput() {
         if (player?.dead() != false) return
         assisting?.unit() ?: return
 
         val unit = player.unit()
+        val moveToTarget = !isCombatUnit(assisting.unit())
         val shouldShoot =
             type != Type.BuildPath &&
             (assisting.unit().isShooting || player.shooting && Core.input.keyDown(Binding.select))
@@ -367,7 +375,7 @@ class AssistPath(
         }
 
         when (type) {
-            Type.Regular -> goTo(
+            Type.Regular -> if (moveToTarget) goTo(
                 assisting.x + orbitPos.x,
                 assisting.y + orbitPos.y,
                 tolerance,
@@ -382,7 +390,7 @@ class AssistPath(
                     } else player.unit().moveAt(input.movement)
                 } else player.unit().moveAt((input as MobileInput).movement)
             }
-            Type.Cursor -> goTo(
+            Type.Cursor -> if (moveToTarget) goTo(
                 assisting.mouseX + orbitPos.x,
                 assisting.mouseY + orbitPos.y,
                 tolerance,
@@ -390,7 +398,7 @@ class AssistPath(
             )
             Type.BuildPath -> {
                 if (plans.isEmpty && (unit.plans == null || unit.plans.isEmpty)) {
-                    goTo(
+                    if (moveToTarget) goTo(
                         assisting.x + orbitPos.x,
                         assisting.y + orbitPos.y,
                         tolerance,

@@ -20,6 +20,7 @@ import mindustry.*;
 import mindustry.annotations.Annotations.*;
 import mindustry.client.*;
 import mindustry.client.antigrief.*;
+import mindustry.client.fallen.miners.*;
 import mindustry.client.navigation.*;
 import mindustry.client.ui.*;
 import mindustry.client.utils.*;
@@ -51,6 +52,8 @@ public class HudFragment{
 
     public PlacementFragment blockfrag = new PlacementFragment();
     public CoreItemsDisplay coreItems = new CoreItemsDisplay();
+    /** Отдельный узел "кто что копает" рядом со счётчиком ресурсов: свои строки, своя пересборка. */
+    public MiningHudTable miningHud = new MiningHudTable();
     public boolean shown = true;
 
     private ImageButton flip;
@@ -304,6 +307,7 @@ public class HudFragment{
         Events.on(ResetEvent.class, e -> {
             coreItems.resetUsed();
             coreItems.clear();
+            miningHud.reset();
             if(hudLabel != null){
                 hudLabel.color.a = 0f;
             }
@@ -791,6 +795,31 @@ public class HudFragment{
 
             t.table(Styles.black3, p -> p.margin(4).label(() -> hudText).style(Styles.outlineLabel)).touchable(Touchable.disabled).with(p -> hudLabel = p)
                 .with(p -> p.visible(() -> (p.color.a = Mathf.lerpDelta(p.color.a, Mathf.num(showHudText), 0.2f)) >= 0.001f));
+        });
+
+        // Отдельный узел "кто что копает": не внутри coreinfo, поэтому не сдвигает CoreItemsDisplay
+        // ни по вертикали, ни по горизонтали, но прилипает к его правому верхнему краю.
+        Table miningWrap = new Table();
+        miningWrap.add(miningHud);
+        miningWrap.visible(() -> MinersFDAI.miningHudEnabled && shown());
+        parent.addChild(miningWrap);
+        miningWrap.update(() -> {
+            if(!miningWrap.visible) return;
+            miningWrap.pack();
+
+            float x, y;
+            if(Core.settings.getBool("coreitems") && coreItems.getWidth() > 1f){
+                Tmp.v1.set(coreItems.getWidth(), coreItems.getHeight());
+                coreItems.localToAscendantCoordinates(parent, Tmp.v1);
+                x = Tmp.v1.x + Scl.scl(4f);
+                y = Tmp.v1.y - miningWrap.getHeight();
+            }else{
+                x = (parent.getWidth() - miningWrap.getWidth()) / 2f;
+                y = parent.getHeight() - miningWrap.getHeight() - Scl.scl(4f);
+            }
+            x = Mathf.clamp(x, 0f, Math.max(0f, parent.getWidth() - miningWrap.getWidth()));
+            y = Mathf.clamp(y, 0f, Math.max(0f, parent.getHeight() - miningWrap.getHeight()));
+            miningWrap.setPosition(x, y);
         });
 
         //spawner warning
