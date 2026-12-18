@@ -35,7 +35,7 @@ public class MapControlDialog extends BaseDialog{
     }
 
     public MapControlDialog(){
-        super("Управление картой");
+        super("@client.tilemenu.mapcontrol");
         addCloseButton();
         shown(this::rebuild);
     }
@@ -44,29 +44,29 @@ public class MapControlDialog extends BaseDialog{
         cont.clear();
 
         if(net.client()){
-            cont.add("[scarlet]Доступно только в одиночной игре").row();
+            cont.add("[scarlet]" + arc.Core.bundle.get("gl.fd.mapctl.sponly")).row();
             return;
         }
 
         cont.pane(main -> {
             main.margin(10f).defaults().left().padTop(4f);
 
-            main.add("[accent]== Время и волны ==").row();
+            main.add("[accent]== " + arc.Core.bundle.get("gl.fd.mapctl.time") + " ==").row();
             main.table(t -> {
                 t.left().defaults().left().padRight(6f);
-                numField(t, "Волна", () -> state.wave, v -> state.wave = Math.max(v, 1));
-                numField(t, "До волны (сек)", () -> (int)(state.wavetime / 60f), v -> state.wavetime = Math.max(v, 0) * 60f);
-                numField(t, "Время карты (сек)", () -> (int)(state.tick / 60), v -> state.tick = Math.max(v, 0) * 60.0);
+                numField(t, arc.Core.bundle.get("gl.fd.mapctl.wave"), () -> state.wave, v -> state.wave = Math.max(v, 1));
+                numField(t, arc.Core.bundle.get("gl.fd.mapctl.countdown"), () -> (int)(state.wavetime / 60f), v -> state.wavetime = Math.max(v, 0) * 60f);
+                numField(t, arc.Core.bundle.get("gl.fd.mapctl.maptime"), () -> (int)(state.tick / 60), v -> state.tick = Math.max(v, 0) * 60.0);
             }).row();
             main.table(t -> {
                 t.left().defaults().size(200f, 45f).padRight(6f);
-                t.button("Следующая волна", Styles.flatt, () -> logic.runWave());
-                t.button("Таймер волн", Styles.flatTogglet, () -> state.rules.waveTimer = !state.rules.waveTimer).checked(b -> state.rules.waveTimer);
-                t.button("Пауза", Styles.flatTogglet, () -> state.set(state.isPaused() ? State.playing : State.paused)).checked(b -> state.isPaused());
+                t.button(arc.Core.bundle.get("gl.fd.mapctl.nextwave"), Styles.flatt, () -> logic.runWave());
+                t.button(arc.Core.bundle.get("gl.fd.mapctl.wavetimer"), Styles.flatTogglet, () -> state.rules.waveTimer = !state.rules.waveTimer).checked(b -> state.rules.waveTimer);
+                t.button(arc.Core.bundle.get("gl.fd.mapctl.pause"), Styles.flatTogglet, () -> state.set(state.isPaused() ? State.playing : State.paused)).checked(b -> state.isPaused());
             }).row();
 
-            main.add("[accent]== Игрок ==").row();
-            main.add("Команда игрока:").row();
+            main.add("[accent]== " + arc.Core.bundle.get("gl.fd.mapctl.player") + " ==").row();
+            main.add(arc.Core.bundle.get("gl.fd.mapctl.playerteam")).row();
             teamButtons(main, () -> player.team(), team -> {
                 player.team(team);
                 //юнит старой команды убираем, игрок переродится в ядре новой
@@ -74,19 +74,19 @@ public class MapControlDialog extends BaseDialog{
             });
             main.table(t -> {
                 t.left().defaults().size(200f, 45f).padRight(6f);
-                t.button("Беск. ресурсы", Styles.flatTogglet, () -> state.rules.infiniteResources = !state.rules.infiniteResources).checked(b -> state.rules.infiniteResources);
-                t.button("Заполнить ядро", Styles.flatt, () -> {
+                t.button(arc.Core.bundle.get("gl.fd.mapctl.infinite"), Styles.flatTogglet, () -> state.rules.infiniteResources = !state.rules.infiniteResources).checked(b -> state.rules.infiniteResources);
+                t.button(arc.Core.bundle.get("gl.fd.mapctl.fillcore"), Styles.flatt, () -> {
                     CoreBlock.CoreBuild core = player.team().core();
                     if(core == null) return;
                     for(Item item : content.items()) core.items.set(item, core.storageCapacity);
                 });
-                t.button("Вылечить юнита", Styles.flatt, () -> {
+                t.button(arc.Core.bundle.get("gl.fd.mapctl.heal"), Styles.flatt, () -> {
                     if(!player.dead()) player.unit().heal();
                 });
             }).row();
 
-            main.add("[accent]== Спавн (у курсора) ==").row();
-            main.add("Команда для спавна:").row();
+            main.add("[accent]== " + arc.Core.bundle.get("gl.fd.mapctl.spawn") + " ==").row();
+            main.add(arc.Core.bundle.get("gl.fd.mapctl.spawnteam")).row();
             teamButtons(main, () -> spawnTeam, team -> spawnTeam = team);
 
             main.table(t -> {
@@ -101,14 +101,14 @@ public class MapControlDialog extends BaseDialog{
             }).row();
             main.table(t -> {
                 t.left().defaults().padRight(6f);
-                numField(t, "Кол-во", () -> count, v -> count = Mathf.clamp(v, 1, 200));
-                t.button("Заспавнить", Styles.flatt, () -> {
+                numField(t, arc.Core.bundle.get("gl.fd.mapctl.count"), () -> count, v -> count = Mathf.clamp(v, 1, 200));
+                t.button(arc.Core.bundle.get("gl.fd.mapctl.dospawn"), Styles.flatt, () -> {
                     if(target == null) return;
                     for(int i = 0; i < count; i++){
                         unitType.spawn(spawnTeam, target.worldx() + Mathf.range(tilesize), target.worldy() + Mathf.range(tilesize));
                     }
                 }).size(200f, 45f);
-                t.button("Убить юнитов команды", Styles.flatt, () -> Groups.unit.each(u -> u.team == spawnTeam && !u.isPlayer(), Unit::kill)).size(250f, 45f);
+                t.button(arc.Core.bundle.get("gl.fd.mapctl.killteam"), Styles.flatt, () -> Groups.unit.each(u -> u.team == spawnTeam && !u.isPlayer(), Unit::kill)).size(250f, 45f);
             }).row();
 
             main.table(t -> {
@@ -118,7 +118,7 @@ public class MapControlDialog extends BaseDialog{
                     t.button(new TextureRegionDrawable(block.uiIcon), Styles.clearTogglei, 32f, () -> coreType = block)
                         .size(44f).checked(b -> coreType == block).tooltip(block.localizedName);
                 }
-                t.button("Поставить ядро", Styles.flatt, () -> {
+                t.button(arc.Core.bundle.get("gl.fd.mapctl.placecore"), Styles.flatt, () -> {
                     if(target != null) target.setBlock(coreType, spawnTeam);
                 }).size(200f, 45f).padLeft(6f);
             }).row();

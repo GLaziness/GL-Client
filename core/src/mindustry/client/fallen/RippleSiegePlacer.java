@@ -105,18 +105,18 @@ public class RippleSiegePlacer{
     }
 
     public static void showSettings(){
-        BaseDialog dialog = new BaseDialog("Турель для осады");
+        BaseDialog dialog = new BaseDialog(arc.Core.bundle.get("gl.fd.siege.title"));
         dialog.addCloseButton();
         dialog.cont.pane(p -> {
             int i = 0;
             for(Block b : content.blocks()){
                 if(!(b instanceof ItemTurret t) || !usable(t)) continue;
                 p.button(new TextureRegionDrawable(t.uiIcon), Styles.clearNoneTogglei, 40f, () -> Core.settings.put("ripplesiege-turret", t.name)).size(64f).checked(btn -> turret() == t)
-                .tooltip(t.localizedName + "\nРадиус: " + Strings.autoFixed(t.range / tilesize, 1) + ", вручную: " + Strings.autoFixed(reach(t) / tilesize, 1) + " тайлов");
+                .tooltip(t.localizedName + "\n" + arc.Core.bundle.format("gl.fd.siege.range", Strings.autoFixed(t.range / tilesize, 1), Strings.autoFixed(reach(t) / tilesize, 1)));
                 if(++i % 6 == 0) p.row();
             }
         }).row();
-        dialog.cont.label(() -> "Смещение от края зоны врага: " + (offset() > 0 ? "+" : "") + offset() + " тайл.").padTop(10).row();
+        dialog.cont.label(() -> arc.Core.bundle.format("gl.fd.siege.offset", (offset() > 0 ? "+" : "") + offset())).padTop(10).row();
         dialog.cont.slider(-10, 10, 1, offset(), v -> Core.settings.put("ripplesiege-offset", (int)v)).width(300f);
         dialog.show();
     }
@@ -135,13 +135,13 @@ public class RippleSiegePlacer{
         if(selector != null) selector.remove();
         selector = new Selector();
         Core.scene.add(selector);
-        ui.showInfoFade("Выдели рамкой место для: " + turret().localizedName + " (ПКМ - отмена)");
+        ui.showInfoFade(arc.Core.bundle.format("gl.fd.siege.select", turret().localizedName));
     }
 
     static void place(int x1, int y1, int x2, int y2){
         Unit unit = player.unit();
         if(unit == null || !unit.canBuild()){
-            ui.showInfoFade("Нужен юнит, который умеет строить");
+            ui.showInfoFade(arc.Core.bundle.get("gl.fd.needbuilder"));
             return;
         }
 
@@ -151,7 +151,7 @@ public class RippleSiegePlacer{
 
         collectEnemies(minX, minY, maxX, maxY, rippleRange);
         if(!enemies.contains(e -> e.danger)){
-            ui.showInfoFade("Рядом с рамкой нет вражеских турелей");
+            ui.showInfoFade(arc.Core.bundle.get("gl.fd.siege.noturrets"));
             return;
         }
 
@@ -172,7 +172,7 @@ public class RippleSiegePlacer{
             }
         }
         if(spots.isEmpty()){
-            ui.showInfoFade("В рамке нет места у края зоны, откуда " + ripple.localizedName + " достаёт до турелей");
+            ui.showInfoFade(arc.Core.bundle.format("gl.fd.siege.noplace", ripple.localizedName));
             return;
         }
 
@@ -190,7 +190,7 @@ public class RippleSiegePlacer{
             chain.clear();
         }
         if(line == null){
-            ui.showInfoFade("Не удалось проложить линию подачи");
+            ui.showInfoFade(arc.Core.bundle.get("gl.fd.siege.noline"));
             return;
         }
 
@@ -227,7 +227,7 @@ public class RippleSiegePlacer{
             if(!placed[t]) unit.addBuild(new BuildPlan(chain.get(t).x, chain.get(t).y, 0, ripple));
         }
 
-        ui.showInfoFade(ripple.localizedName + ": " + chain.size + ", линия подачи: " + line.tiles.size);
+        ui.showInfoFade(ripple.localizedName + ": " + chain.size + ", " + arc.Core.bundle.format("gl.fd.siege.done", line.tiles.size));
     }
 
     private static void collectEnemies(int minX, int minY, int maxX, int maxY, float rippleRange){

@@ -39,7 +39,7 @@ public class BaseAlert{
     private static final float scanInterval = 10f;
     private static final String P = "basealert-";
     /** Вид: линия и круг, только линия, только круг, только значки. */
-    private static final String[] modes = {"Линия и круг", "Только линия", "Только круг", "Только значки"};
+    private static final String[] modes = {"gl.fd.basealert.mode.0", "gl.fd.basealert.mode.1", "gl.fd.basealert.mode.2", "gl.fd.basealert.mode.3"};
     private static final Color damageColor = new Color(), destroyColor = new Color();
     private static BaseDialog settingsDialog;
 
@@ -81,26 +81,26 @@ public class BaseAlert{
 
     public static void showSettings(){
         if(settingsDialog == null){
-            settingsDialog = new BaseDialog("Тревога базы: настройки");
+            settingsDialog = new BaseDialog(arc.Core.bundle.get("gl.fd.basealert.settings"));
             settingsDialog.addCloseButton();
             settingsDialog.cont.table(t -> {
                 t.defaults().left().pad(4);
-                slider(t, "range", 10, 2, 40, v -> "Расстояние между маркерами: " + v + " тайл.");
-                slider(t, "lifetime", 5, 1, 30, v -> "Длительность: " + v + " с");
+                slider(t, "range", 10, 2, 40, v -> arc.Core.bundle.format("gl.fd.basealert.range", v));
+                slider(t, "lifetime", 5, 1, 30, v -> arc.Core.bundle.format("gl.fd.basealert.lifetime", v));
 
-                t.add("Вид:").row();
+                t.add(arc.Core.bundle.get("gl.fd.basealert.view")).row();
                 t.table(m -> {
                     m.defaults().size(160f, 40f).pad(2f);
                     for(int i = 0; i < modes.length; i++){
                         int mode = i;
-                        m.button(modes[i], Styles.flatTogglet, () -> settings.put(P + "mode", mode))
+                        m.button(arc.Core.bundle.get(modes[i]), Styles.flatTogglet, () -> settings.put(P + "mode", mode))
                                 .checked(b -> mode() == mode);
                         if(i % 2 == 1) m.row();
                     }
                 }).row();
 
-                colorButton(t, "damage", Color.orange, "Цвет урона");
-                colorButton(t, "destroy", Color.scarlet, "Цвет разрушения");
+                colorButton(t, "damage", Color.orange, arc.Core.bundle.get("gl.fd.basealert.color.damage"));
+                colorButton(t, "destroy", Color.scarlet, arc.Core.bundle.get("gl.fd.basealert.color.destroy"));
             });
         }
         settingsDialog.show();
@@ -126,7 +126,7 @@ public class BaseAlert{
                     ui.picker.show(alertColor(key, def).cpy(), false, c -> settings.put(P + key + "-color", c.rgba8888()))
             ).size(40f);
             row.add(text).padLeft(8f);
-            row.button(Icon.refreshSmall, Styles.clearNonei, () -> settings.remove(P + key + "-color")).size(32f).padLeft(8f).tooltip("Сбросить");
+            row.button(Icon.refreshSmall, Styles.clearNonei, () -> settings.remove(P + key + "-color")).size(32f).padLeft(8f).tooltip("@settings.resetKey");
         }).row();
     }
 

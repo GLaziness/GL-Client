@@ -86,7 +86,7 @@ public class MapInfoFrag extends Table {
                     }
                 });
 
-                hp.add("[accent]MAP ANALYZER[]").padLeft(10).growX().left();
+                hp.add(arc.Core.bundle.get("gl.ui.mapinfo.1")).padLeft(10).growX().left();
                 hp.button(Icon.refresh, Styles.cleari, this::scanWorld).size(35f);
                 hp.button(Icon.edit, Styles.cleari, () -> ui.mapInfoDial.show()).size(35f);
                 hp.button(Icon.cancel, Styles.cleari, this::toggle).size(35f);
@@ -102,7 +102,7 @@ public class MapInfoFrag extends Table {
                     top.defaults().growX().top();
 
                     top.table(Styles.black3, t -> {
-                        t.add("[accent]Attributes[]").colspan(2).padBottom(4).row();
+                        t.add(arc.Core.bundle.get("gl.ui.mapinfo.2")).colspan(2).padBottom(4).row();
                         t.add("Size:").left().color(Color.lightGray).fontScale(0.8f);
                         t.label(() -> world.width() + "x" + world.height()).right().padLeft(10).fontScale(0.8f).row();
                         addProp(t, "Waves:", r -> r.waves, this::yesNo);
@@ -117,7 +117,7 @@ public class MapInfoFrag extends Table {
                     if(mobile) top.row();
 
                     top.table(Styles.black3, t -> {
-                        t.add("[accent]Multipliers[]").colspan(2).padBottom(4).row();
+                        t.add(arc.Core.bundle.get("gl.ui.mapinfo.3")).colspan(2).padBottom(4).row();
                         addProp(t, "Build Cost:", r -> r.buildCostMultiplier, this::mul);
                         addProp(t, "Build Spd:", r -> r.buildSpeedMultiplier, this::mul);
                         addProp(t, "Block HP:", r -> r.blockHealthMultiplier, this::mul);
@@ -130,7 +130,7 @@ public class MapInfoFrag extends Table {
 
                 // 2. Rules (булевые, две колонки)
                 p.table(Styles.black3, t -> {
-                    t.add("[accent]Rules Settings[]").colspan(2).padBottom(4).row();
+                    t.add(arc.Core.bundle.get("gl.ui.mapinfo.4")).colspan(2).padBottom(4).row();
                     t.defaults().growX().left().uniformX();
 
                     addBoolProp(t, "map_inf.fire", r -> r.fire);
@@ -151,9 +151,9 @@ public class MapInfoFrag extends Table {
                     addBoolProp(t, "map_inf.airSpawns", r -> r.airUseSpawns);
                 }).row();
 
-                addCopySection(p, "Resources (Ores)", resTable, () -> copySection("Resources", orePositions));
-                addCopySection(p, "Floors", floorTable, () -> copySection("Floors", floorPositions));
-                addCopySection(p, "Environment Walls", wallTable, () -> copySection("Walls", wallPositions));
+                addCopySection(p, arc.Core.bundle.get("gl.ui.mapinfo.5"), resTable, () -> copySection("Resources", orePositions));
+                addCopySection(p, arc.Core.bundle.get("gl.ui.mapinfo.6"), floorTable, () -> copySection("Floors", floorPositions));
+                addCopySection(p, arc.Core.bundle.get("gl.ui.mapinfo.7"), wallTable, () -> copySection("Walls", wallPositions));
 
                 p.table(Styles.black3, teams -> {
                     teams.add(arc.Core.bundle.get("gl.ui.mapinfo.8")).pad(4).row();
@@ -161,7 +161,7 @@ public class MapInfoFrag extends Table {
                 }).row();
 
                 p.table(Styles.black3, blocks -> {
-                    blocks.add("[accent]Team Blocks[]").pad(4).row();
+                    blocks.add(arc.Core.bundle.get("gl.ui.mapinfo.18")).pad(4).row();
                     blocks.add(teamBlocksTable).growX();
                 }).row();
 
@@ -202,7 +202,7 @@ public class MapInfoFrag extends Table {
     private void addCopySection(Table p, String title, Table content, Runnable copy) {
         p.table(Styles.black3, t -> {
             t.button(b -> b.add("[accent]" + title + "[]").fontScale(0.8f), Styles.cleart, copy)
-                .growX().pad(4).tooltip("Copy to clipboard").row();
+                .growX().pad(4).tooltip(arc.Core.bundle.get("gl.ui.mapinfo.19")).row();
             t.add(content).growX();
         }).row();
     }
@@ -300,7 +300,7 @@ public class MapInfoFrag extends Table {
         Seq<TeamData> activeTeams = state.teams.present.select(d -> !d.cores.isEmpty() || d.unitCount > 0);
 
         if(activeTeams.isEmpty()){
-            teamTable.add("No active teams").color(Color.gray).fontScale(0.8f);
+            teamTable.add(arc.Core.bundle.get("gl.ui.mapinfo.20")).color(Color.gray).fontScale(0.8f);
             return;
         }
 
@@ -321,7 +321,7 @@ public class MapInfoFrag extends Table {
         Table t = teamTable;
         t.defaults().pad(1, 3, 1, 3).center();
 
-        t.add("[gray]Team").left().growX().fontScale(0.8f);
+        t.add(arc.Core.bundle.get("gl.ui.mapinfo.10")).left().growX().fontScale(0.8f);
         if(v.bh) header(t, "BHp");
         if(v.bd) header(t, "BDmg");
         if(v.bs) header(t, "BSpd");
@@ -375,7 +375,7 @@ public class MapInfoFrag extends Table {
         Seq<TeamData> teams = state.teams.present.select(d -> d.buildings.size > 0);
 
         if(teams.isEmpty()){
-            teamBlocksTable.add("No buildings on this map").color(Color.gray).fontScale(0.8f);
+            teamBlocksTable.add(arc.Core.bundle.get("gl.ui.mapinfo.21")).color(Color.gray).fontScale(0.8f);
             return;
         }
 
@@ -398,7 +398,7 @@ public class MapInfoFrag extends Table {
                 b.image(Icon.downOpen).size(14f).padRight(6).update(i ->
                     i.setDrawable(coll.isCollapsed() ? Icon.rightOpen : Icon.downOpen));
                 b.add(team.coloredName()).fontScale(0.85f).growX().left();
-                b.add("[lightgray]" + blocks.size + " types, " + UI.formatAmount(data.buildings.size)).fontScale(0.8f);
+                b.add("[lightgray]" + arc.Core.bundle.format("gl.ui.mapinfo.22", blocks.size, UI.formatAmount(data.buildings.size))).fontScale(0.8f);
             }, Styles.cleart, () -> {
                 coll.toggle(false);
                 if(coll.isCollapsed()) expandedTeams.remove(team);
@@ -422,7 +422,7 @@ public class MapInfoFrag extends Table {
         bannedTable.top().left();
 
         if(!state.rules.bannedBlocks.isEmpty()){
-            bannedTable.add("[lightgray]Blocks: ").top().left().padRight(4);
+            bannedTable.add(arc.Core.bundle.get("gl.ui.mapinfo.14") + " ").top().left().padRight(4);
             bannedTable.table(icons -> {
                 icons.left();
                 int i = 0;
@@ -436,7 +436,7 @@ public class MapInfoFrag extends Table {
 
         if(!state.rules.bannedUnits.isEmpty()){
             float padTop = state.rules.bannedBlocks.isEmpty() ? 0 : 4f;
-            bannedTable.add("[lightgray]Units: ").top().left().padRight(4).padTop(padTop);
+            bannedTable.add(arc.Core.bundle.get("gl.ui.mapinfo.15") + " ").top().left().padRight(4).padTop(padTop);
             bannedTable.table(icons -> {
                 icons.left();
                 int i = 0;
@@ -468,7 +468,7 @@ public class MapInfoFrag extends Table {
                 int step = content instanceof Block block ? block.size : 1;
                 if(Core.input.shift()) cycleCluster(keyPrefix + content.name, posSeq, step);
                 else cycle(keyPrefix + content.name, posSeq);
-            }).pad(2).left().tooltip(content.localizedName + "\n[lightgray]Shift — next cluster");
+            }).pad(2).left().tooltip(content.localizedName + "\n[lightgray]" + arc.Core.bundle.get("gl.ui.mapinfo.23"));
             if(++count % iconCols == 0) table.row();
         }
     }

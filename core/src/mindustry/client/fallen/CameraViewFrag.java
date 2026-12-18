@@ -150,24 +150,24 @@ public class CameraViewFrag extends Table{
 
         table(top -> {
             top.left().defaults().size(32f).pad(1f);
-            Button move = top.button(Icon.move, Styles.cleari, () -> {}).tooltip("Перетащить окно").get();
+            Button move = top.button(Icon.move, Styles.cleari, () -> {}).tooltip(arc.Core.bundle.get("gl.fd.cam.drag")).get();
             move.addListener(new DragListener((dx, dy) -> moveBy(dx, dy), this::save));
-            top.button(Icon.zoom, Styles.cleari, () -> setView(camera.position.x, camera.position.y)).tooltip("Взять область основной камеры");
-            top.button(Icon.home, Styles.cleari, this::centerOnBase).tooltip("К ядру / игроку");
-            top.button(Icon.players, Styles.clearTogglei, this::pickFollow).checked(b -> follow != null).tooltip("Следить за игроком");
+            top.button(Icon.zoom, Styles.cleari, () -> setView(camera.position.x, camera.position.y)).tooltip(arc.Core.bundle.get("gl.fd.cam.takemain"));
+            top.button(Icon.home, Styles.cleari, this::centerOnBase).tooltip(arc.Core.bundle.get("gl.fd.cam.home"));
+            top.button(Icon.players, Styles.clearTogglei, this::pickFollow).checked(b -> follow != null).tooltip(arc.Core.bundle.get("gl.fd.cam.follow"));
             top.label(() -> "x" + Strings.autoFixed(zoom, 2)).width(50f).padLeft(4f);
             top.add().growX();
             Button pings = top.button(Icon.commandRally, Styles.clearTogglei, () -> trackPings = !trackPings)
-                    .checked(b -> trackPings).tooltip("Следить за пингами игроков (ПКМ - настройки)").get();
+                    .checked(b -> trackPings).tooltip(arc.Core.bundle.get("gl.fd.cam.pings")).get();
             pings.addListener(new ClickListener(KeyCode.mouseRight){
                 @Override
                 public void clicked(InputEvent event, float x, float y){
                     showPingSettings();
                 }
             });
-            top.button(Icon.add, Styles.cleari, () -> addWindow(this)).tooltip("Открыть ещё одно окно");
-            top.button(Icon.settings, Styles.cleari, CameraViewFrag::showSettings).tooltip("Настройки");
-            top.button(Icon.cancel, Styles.cleari, this::close).tooltip("Закрыть это окно");
+            top.button(Icon.add, Styles.cleari, () -> addWindow(this)).tooltip(arc.Core.bundle.get("gl.fd.cam.add"));
+            top.button(Icon.settings, Styles.cleari, CameraViewFrag::showSettings).tooltip("@settings");
+            top.button(Icon.cancel, Styles.cleari, this::close).tooltip(arc.Core.bundle.get("gl.fd.cam.close"));
         }).growX().row();
 
         View view = new View();
@@ -207,7 +207,7 @@ public class CameraViewFrag extends Table{
             follow = null;
             return;
         }
-        BaseDialog dialog = new BaseDialog("Следить за игроком");
+        BaseDialog dialog = new BaseDialog(arc.Core.bundle.get("gl.fd.cam.follow"));
         dialog.addCloseButton();
         dialog.cont.pane(p -> {
             p.defaults().size(320f, 44f).pad(2f);
@@ -235,24 +235,24 @@ public class CameraViewFrag extends Table{
 
     private static void showPingSettings(){
         if(pingDialog == null){
-            pingDialog = new BaseDialog("Окно камеры: слежение за пингами");
+            pingDialog = new BaseDialog(arc.Core.bundle.get("gl.fd.cam.pingsettings"));
             pingDialog.addCloseButton();
             pingDialog.cont.table(t -> {
                 t.defaults().left().pad(4);
-                check(t, "ping-loc", "Пинги (Ping Location)");
-                check(t, "ping-chat", "Координаты в чате");
+                check(t, "ping-loc", arc.Core.bundle.get("gl.fd.cam.pingloc"));
+                check(t, "ping-chat", arc.Core.bundle.get("gl.fd.cam.pingchat"));
 
                 Label label = new Label("");
                 Slider slider = new Slider(0, 20, 1, false);
                 slider.setValue(settings.getInt(P + "ping-delay", 4));
                 slider.changed(() -> {
                     settings.put(P + "ping-delay", (int)slider.getValue());
-                    label.setText("Задержка между переключениями: " + Strings.autoFixed(slider.getValue() / 2f, 1) + " с");
+                    label.setText(arc.Core.bundle.format("gl.fd.cam.delay", Strings.autoFixed(slider.getValue() / 2f, 1)));
                 });
                 slider.change();
                 t.add(label).row();
                 t.add(slider).width(320f).row();
-                t.add("[lightgray]Пинги, пришедшие во время задержки, не теряются:\nпо её окончании вид перейдёт на последний из них.").row();
+                t.add("[lightgray]" + arc.Core.bundle.get("gl.fd.cam.delayhint")).row();
             });
         }
         pingDialog.show();
@@ -260,27 +260,27 @@ public class CameraViewFrag extends Table{
 
     public static void showSettings(){
         if(settingsDialog == null){
-            settingsDialog = new BaseDialog("Окно камеры: настройки");
+            settingsDialog = new BaseDialog(arc.Core.bundle.get("gl.fd.cam.settings"));
             settingsDialog.addCloseButton();
             settingsDialog.cont.table(t -> {
                 t.defaults().left().pad(4);
-                check(t, "units", "Юниты");
-                check(t, "plans", "Планы постройки");
-                check(t, "shadows", "Тени блоков");
-                check(t, "bullets", "Пули");
-                check(t, "effects", "Эффекты (частицы, огонь, лужи, погода)");
+                check(t, "units", arc.Core.bundle.get("gl.fd.cam.units"));
+                check(t, "plans", arc.Core.bundle.get("gl.fd.cam.plans"));
+                check(t, "shadows", arc.Core.bundle.get("gl.fd.cam.shadows"));
+                check(t, "bullets", arc.Core.bundle.get("gl.fd.cam.bullets"));
+                check(t, "effects", arc.Core.bundle.get("gl.fd.cam.effects"));
 
                 Label label = new Label("");
                 Slider slider = new Slider(5, 60, 5, false);
                 slider.setValue(settings.getInt(P + "fps", 30));
                 slider.changed(() -> {
                     settings.put(P + "fps", (int)slider.getValue());
-                    label.setText("Обновление: " + (int)slider.getValue() + " кадр/с" + ((int)slider.getValue() >= 60 ? " (каждый кадр)" : ""));
+                    label.setText(arc.Core.bundle.format("gl.fd.cam.fps", (int)slider.getValue()) + ((int)slider.getValue() >= 60 ? " (" + arc.Core.bundle.get("gl.fd.cam.everyframe") + ")" : ""));
                 });
                 slider.change();
                 t.add(label).row();
                 t.add(slider).width(320f).row();
-                t.add("[lightgray]Каждое обновление окна - это ещё одна отрисовка мира,\nна больших базах снижайте частоту.").row();
+                t.add("[lightgray]" + arc.Core.bundle.get("gl.fd.cam.fpshint")).row();
             });
         }
         settingsDialog.show();

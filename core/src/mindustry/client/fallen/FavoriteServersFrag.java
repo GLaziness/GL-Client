@@ -177,7 +177,7 @@ public class FavoriteServersFrag extends Table {
 
                 // Динамическая инфа (Карта | Игроки | Пинг)
                 info.add(new Label(() -> {
-                    if (server.offline) return "[scarlet]Offline[]";
+                    if (server.offline) return "[scarlet]" + arc.Core.bundle.get("gl.ui.favoriteservers.12") + "[]";
                     if (server.lastHost == null) return "[gray]Pinging...[]";
                     Host h = server.lastHost;
                     String players = "[white]"+ h.players + (h.playerLimit > 0 ? "/" + h.playerLimit : "");
@@ -199,9 +199,9 @@ public class FavoriteServersFrag extends Table {
 
             // Интервал авто-обновления
             t.table(refreshInfo -> {
-                refreshInfo.add("[lightgray]Auto-refresh interval:[]").fontScale(0.75f).right();
+                refreshInfo.add(arc.Core.bundle.get("gl.ui.favoriteservers.2")).fontScale(0.75f).right();
                 refreshInfo.label(() -> " " + Core.settings.getInt("fav-refresh-interval", 30) + "s").color(Pal.accent).fontScale(0.85f);
-                refreshInfo.button(Icon.refresh, Styles.cleari, this::refreshAll).size(28f).tooltip("Refresh now");
+                refreshInfo.button(Icon.refresh, Styles.cleari, this::refreshAll).size(28f).tooltip(arc.Core.bundle.get("gl.ui.favoriteservers.3"));
             }).growX().right();
             t.row();
 
@@ -270,7 +270,7 @@ public class FavoriteServersFrag extends Table {
         list.clear();
         list.defaults().growX().pad(2f);
         if (favorites.isEmpty()) {
-            list.add("[gray]No servers[]").center().padTop(10f).fontScale(0.9f);
+            list.add(arc.Core.bundle.get("gl.ui.favoriteservers.5")).center().padTop(10f).fontScale(0.9f);
             return;
         }
 
@@ -283,17 +283,17 @@ public class FavoriteServersFrag extends Table {
                 row.button(Icon.upOpen, Styles.cleari, () -> {
                     favorites.insert(index - 1, favorites.remove(index));
                     onListChanged(list);
-                }).size(26f).disabled(b -> index == 0).tooltip("Move up");
+                }).size(26f).disabled(b -> index == 0).tooltip(arc.Core.bundle.get("gl.ui.favoriteservers.6"));
 
                 row.button(Icon.copy, Styles.cleari, () -> {
                     Core.app.setClipboardText(s.displayIP());
                     Vars.ui.showInfoFade("@copied");
-                }).size(26f).tooltip("Copy IP");
+                }).size(26f).tooltip(arc.Core.bundle.get("gl.ui.favoriteservers.7"));
 
                 row.button(Icon.downOpen, Styles.cleari, () -> {
                     favorites.insert(index + 1, favorites.remove(index));
                     onListChanged(list);
-                }).size(26f).disabled(b -> index == favorites.size - 1).tooltip("Move down");
+                }).size(26f).disabled(b -> index == favorites.size - 1).tooltip(arc.Core.bundle.get("gl.ui.favoriteservers.8"));
 
                 row.add(new Label(s::displayName))
                         .growX()
@@ -324,7 +324,7 @@ public class FavoriteServersFrag extends Table {
     private boolean addFavoriteServer(String text) {
         String ip = text.trim();
         if (ip.isEmpty()) {
-            ui.showInfo("Enter server address");
+            ui.showInfo(arc.Core.bundle.get("gl.ui.favoriteservers.9"));
             return false;
         }
 
@@ -345,7 +345,7 @@ public class FavoriteServersFrag extends Table {
             String finalAddress = address;
             int finalPort = port;
             if (favorites.contains(s -> s.ip.equals(finalAddress) && s.port == finalPort)) {
-                ui.showInfo("Server already in favorites");
+                ui.showInfo(arc.Core.bundle.get("gl.ui.favoriteservers.10"));
                 return false;
             }
 
@@ -356,7 +356,7 @@ public class FavoriteServersFrag extends Table {
             refreshServer(newServer);
             return true;
         } catch (Exception e) {
-            ui.showInfo("Invalid format\nUse: IP:Port\nExample: 127.0.0.1:6567");
+            ui.showInfo(arc.Core.bundle.get("gl.ui.favoriteservers.11"));
             return false;
         }
     }

@@ -113,9 +113,9 @@ public class UnitSchemBuilder{
         autoMode = !autoMode;
         Core.settings.put(keyAutoMode, autoMode);
         if(autoMode && state.isGame() && (!state.rules.logicUnitControl || !state.rules.logicUnitBuild)){
-            ui.showInfoFade("На сервере запрещена стройка юнитами через логику");
+            ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.banned"));
         }else{
-            ui.showInfoFade("Стройка всех планов юнитами: " + (autoMode ? "вкл" : "выкл"));
+            ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.auto") + ": " + arc.Core.bundle.get(autoMode ? "on" : "off"));
         }
     }
 
@@ -251,7 +251,7 @@ public class UnitSchemBuilder{
                 if(free.isEmpty()){
                     if(Time.time - lastFallbackHint > 5f * 60f){
                         lastFallbackHint = Time.time;
-                        ui.showInfoFade("Нет свободных юнитов-строителей — строит игрок");
+                        ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.nofreeplayer"));
                     }
                     return false;
                 }
@@ -513,19 +513,19 @@ public class UnitSchemBuilder{
             g.allPlans.clear();
         }
         pruneGroups();
-        ui.showInfoFade("Все стройки юнитами отменены");
+        ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.cancelled"));
     }
 
     /** Пункт меню экспорта: схема в руку, клик по месту запускает стройку юнитом. */
     public static void arm(Schematic schem){
         if(!state.isGame()) return;
         if(!state.rules.logicUnitControl || !state.rules.logicUnitBuild){
-            ui.showInfoFade("На сервере запрещена стройка юнитами через логику");
+            ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.banned"));
             return;
         }
         control.input.useSchematic(schem);
         armed = true;
-        ui.showInfoFade("ЛКМ - место для стройки юнитом (ПКМ - отмена)");
+        ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.pick"));
     }
 
     /** Вызывается вместо обычной вставки схемы, пока {@link #armed}. */
@@ -542,25 +542,25 @@ public class UnitSchemBuilder{
             plans.add(plan.copy());
         }
         if(plans.isEmpty()){
-            ui.showInfoFade("Нечего строить: всё уже стоит или место занято");
+            ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.nothing"));
             return;
         }
 
         if(player.unit() == null || !player.unit().canBuild()){
-            ui.showInfoFade("Нужен юнит, который умеет строить процессор");
+            ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.needbuilder"));
             return;
         }
 
         int limit = maxUnits();
         int freeSlots = Math.max(0, limit - jobs.size);
         if(freeSlots <= 0){
-            ui.showInfoFade("Достигнут лимит юнитов стройки (" + limit + ")");
+            ui.showInfoFade(arc.Core.bundle.format("gl.fd.usb.limit", limit));
             return;
         }
 
         Seq<Unit> units = findFreeUnits(plans.first().drawx(), plans.first().drawy());
         if(units.isEmpty()){
-            ui.showInfoFade("Нет свободных юнитов-строителей");
+            ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.nofree"));
             return;
         }
 
@@ -580,7 +580,7 @@ public class UnitSchemBuilder{
         //заранее ищем свободные тайлы под процессоры, чтобы при нехватке мест распределить всю схему между доступными
         Seq<Point2> spots = findProcessorSpots(plans, wanted);
         if(spots.isEmpty()){
-            ui.showInfoFade("Негде поставить процессор рядом с игроком");
+            ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.noprocspot"));
             return;
         }
 
@@ -614,14 +614,13 @@ public class UnitSchemBuilder{
         }
 
         if(started == 0){
-            ui.showInfoFade("Негде поставить процессор рядом с игроком");
+            ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.noprocspot"));
             return;
         }
         groups.add(group);
         float estSec = estimateMakespan(totalWork, plans.size, usedSpeeds, started);
         StringBuilder msg = new StringBuilder();
-        msg.append("Стройка юнитом: ").append(plans.size).append(" блоков, юнитов: ").append(started)
-            .append(" (~").append(Math.max(1, Math.round(estSec))).append("с)");
+        msg.append(arc.Core.bundle.format("gl.fd.usb.started", plans.size, started, Math.max(1, Math.round(estSec))));
         if(started > 1){
             msg.append(" (");
             boolean first = true;
@@ -632,13 +631,13 @@ public class UnitSchemBuilder{
             }
             msg.append(')');
         }
-        if(spots.size < wanted) msg.append(", не хватило места под часть процессоров");
+        if(spots.size < wanted) msg.append(", ").append(arc.Core.bundle.get("gl.fd.usb.nospace"));
         ui.showInfoFade(msg.toString());
     }
 
     /** Диалог настроек стройки юнитами (открывается по ПКМ на кнопке панели). */
     public static void showSettings(){
-        BaseDialog dialog = new BaseDialog("Настройки стройки юнитами");
+        BaseDialog dialog = new BaseDialog(arc.Core.bundle.get("gl.fd.usb.settings"));
         dialog.addCloseButton();
 
         Runnable[] rebuildRef = new Runnable[1];
@@ -648,35 +647,35 @@ public class UnitSchemBuilder{
             main.margin(10f);
             main.defaults().left();
 
-            main.add("[accent]== Общие настройки ==[]").padBottom(6f).row();
+            main.add("[accent]== " + arc.Core.bundle.get("gl.fd.usb.general") + " ==[]").padBottom(6f).row();
 
-            main.check("Отправлять все планы стройки юнитам", autoMode, b -> {
+            main.check(arc.Core.bundle.get("gl.fd.usb.autoall"), autoMode, b -> {
                 autoMode = b;
                 Core.settings.put(keyAutoMode, b);
             }).padTop(3f).row();
 
-            main.check("Также перехватывать снос блоков", autoBreak, b -> {
+            main.check(arc.Core.bundle.get("gl.fd.usb.autobreak"), autoBreak, b -> {
                 autoBreak = b;
                 Core.settings.put(keyAutoBreak, b);
             }).padTop(3f).row();
 
-            main.check("Использовать несколько юнитов", multiEnabled(), b -> {
+            main.check(arc.Core.bundle.get("gl.fd.usb.multi"), multiEnabled(), b -> {
                 Core.settings.put(keyMulti, b);
             }).padTop(3f).row();
 
-            main.check("Показывать превью планов юнитов", previewEnabled(), b -> {
+            main.check(arc.Core.bundle.get("gl.fd.usb.preview"), previewEnabled(), b -> {
                 Core.settings.put(keyPreview, b);
             }).padTop(3f).row();
 
             // слайдер лимита юнитов
             int curMax = maxUnits();
-            Label maxLabel = new Label("Макс. юнитов одновременно: [accent]" + curMax + "[]");
+            Label maxLabel = new Label(arc.Core.bundle.get("gl.fd.usb.max") + " [accent]" + curMax + "[]");
             Slider maxSlider = new Slider(1, maxUnitsCap, 1, false);
             maxSlider.setValue(curMax);
             maxSlider.moved(val -> {
                 int v = Mathf.round(val);
                 Core.settings.put(keyMaxUnits, v);
-                maxLabel.setText("Макс. юнитов одновременно: [accent]" + v + "[]");
+                maxLabel.setText(arc.Core.bundle.get("gl.fd.usb.max") + " [accent]" + v + "[]");
             });
             main.table(row -> {
                 row.add(maxLabel).left().minWidth(270f).padRight(10f);
@@ -685,13 +684,13 @@ public class UnitSchemBuilder{
 
             // слайдер целевого времени стройки
             int curTarget = Math.round(targetBuildSec());
-            Label targetLabel = new Label("Целевое время стройки: [accent]" + curTarget + "с[]");
+            Label targetLabel = new Label(arc.Core.bundle.get("gl.fd.usb.target") + " [accent]" + arc.Core.bundle.format("gl.fd.seconds", curTarget) + "[]");
             Slider targetSlider = new Slider(5, 60, 5, false);
             targetSlider.setValue(curTarget);
             targetSlider.moved(val -> {
                 int v = Mathf.round(val);
                 Core.settings.put(keyTargetSec, v);
-                targetLabel.setText("Целевое время стройки: [accent]" + v + "с[]");
+                targetLabel.setText(arc.Core.bundle.get("gl.fd.usb.target") + " [accent]" + arc.Core.bundle.format("gl.fd.seconds", v) + "[]");
             });
             main.table(row -> {
                 row.add(targetLabel).left().minWidth(270f).padRight(10f);
@@ -700,7 +699,7 @@ public class UnitSchemBuilder{
 
             main.image().color(Color.gray).fillX().height(2f).padTop(10f).padBottom(10f).row();
 
-            main.add("[accent]== Типы юнитов-строителей ==[]").padBottom(6f).row();
+            main.add("[accent]== " + arc.Core.bundle.get("gl.fd.usb.types") + " ==[]").padBottom(6f).row();
 
             Seq<UnitType> builders = allBuilderTypes();
             main.table(grid -> {
@@ -710,7 +709,7 @@ public class UnitSchemBuilder{
                     grid.table(cell -> {
                         cell.check("", isUnitTypeEnabled(u), b -> setUnitTypeEnabled(u, b));
                         cell.image(u.uiIcon).size(24f).padRight(6f).scaling(Scaling.fit);
-                        String moveTag = u.flying ? "" : u.canBoost ? " [gold](буст)[]" : " [cyan](назем/вода)[]";
+                        String moveTag = u.flying ? "" : u.canBoost ? " [gold](" + arc.Core.bundle.get("gl.fd.usb.boost") + ")[]" : " [cyan](" + arc.Core.bundle.get("gl.fd.usb.ground") + ")[]";
                         cell.add(u.localizedName + " [lightgray](" + Math.round(u.buildSpeed * 100f) + "%)[]" + moveTag).left();
                     }).left();
                     if(++col % 2 == 0) grid.row();
@@ -719,15 +718,15 @@ public class UnitSchemBuilder{
 
             main.table(btns -> {
                 btns.defaults().height(36f).padRight(8f);
-                btns.button("Только поли и меги", Styles.flatt, () -> {
+                btns.button(arc.Core.bundle.get("gl.fd.usb.onlypolymega"), Styles.flatt, () -> {
                     for(UnitType u : builders) setUnitTypeEnabled(u, u == UnitTypes.poly || u == UnitTypes.mega);
                     rebuildRef[0].run();
                 }).width(190f);
-                btns.button("Все летающие", Styles.flatt, () -> {
+                btns.button(arc.Core.bundle.get("gl.fd.usb.allflying"), Styles.flatt, () -> {
                     for(UnitType u : builders) setUnitTypeEnabled(u, u.flying);
                     rebuildRef[0].run();
                 }).width(150f);
-                btns.button("Включить всех", Styles.flatt, () -> {
+                btns.button(arc.Core.bundle.get("gl.fd.usb.enableall"), Styles.flatt, () -> {
                     for(UnitType u : builders) setUnitTypeEnabled(u, true);
                     rebuildRef[0].run();
                 }).width(150f);
@@ -740,11 +739,10 @@ public class UnitSchemBuilder{
                     for(BuildGroup g : groups){
                         rem += Math.max(0, g.allPlans.size - g.done.size - g.skipped.size);
                     }
-                    return "Активно процессоров: [accent]" + jobs.size + "/" + maxUnits()
-                        + "[], осталось блоков: [accent]" + rem + "[]";
+                    return arc.Core.bundle.format("gl.fd.usb.status", "[accent]" + jobs.size + "/" + maxUnits() + "[]", "[accent]" + rem + "[]");
                 }).padBottom(6f).row();
 
-                main.button("Отменить все текущие стройки", Icon.cancel, Styles.flatt, () -> {
+                main.button(arc.Core.bundle.get("gl.fd.usb.cancelall"), Icon.cancel, Styles.flatt, () -> {
                     cancelAll();
                     rebuildRef[0].run();
                 }).width(300f).height(40f).disabled(b -> !hasActiveWork()).row();
@@ -1482,8 +1480,8 @@ public class UnitSchemBuilder{
                 }
                 groups.remove(this, true);
                 if(showSummary && allPlans.size > 0){
-                    String msg = "Стройка юнитом завершена: " + done.size + "/" + allPlans.size;
-                    if(skipped.size > 0) msg += ", пропущено " + skipped.size;
+                    String msg = arc.Core.bundle.format("gl.fd.usb.finished", done.size + "/" + allPlans.size);
+                    if(skipped.size > 0) msg += ", " + arc.Core.bundle.format("gl.fd.usb.skipped", skipped.size);
                     ui.showInfoFade(msg);
                 }
             }
@@ -1539,14 +1537,14 @@ public class UnitSchemBuilder{
                     boolean planned = playerPlan(p -> p.x == procX && p.y == procY && !p.breaking);
                     if(!constructing && !planned){
                         group.onJobFinished(this, false);
-                        ui.showInfoFade("Стройка юнитом отменена: процессор не поставлен");
+                        ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.noproc"));
                         return true;
                     }
                 }
                 case building -> {
                     if(!procAlive){
                         group.onJobFinished(this, false);
-                        ui.showInfoFade("Стройка юнитом остановлена: процессор пропал");
+                        ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.proclost"));
                         return true;
                     }
                     return updateBuilding();
@@ -1721,7 +1719,7 @@ public class UnitSchemBuilder{
             if(released || Time.time - lastChange > cleanupTime){
                 if(player.unit() != null) player.unit().addBuild(new BuildPlan(procX, procY));
                 group.onJobFinished(this, true);
-                ui.showInfoFade("Процессор добавлен в план сноса");
+                ui.showInfoFade(arc.Core.bundle.get("gl.fd.usb.procbreak"));
                 return true;
             }
             return false;

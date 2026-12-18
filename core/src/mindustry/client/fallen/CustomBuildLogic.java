@@ -187,11 +187,11 @@ public class CustomBuildLogic {
     public static void showProtectedBlocksDialog() {
         ensureProtectedLoaded();
 
-        BaseDialog dialog = new BaseDialog("Неразрушаемые блоки при перестройке");
+        BaseDialog dialog = new BaseDialog(arc.Core.bundle.get("gl.fd.protected.title"));
         dialog.cont.defaults().pad(4f);
 
         TextField searchField = new TextField();
-        searchField.setMessageText("Поиск блока...");
+        searchField.setMessageText(arc.Core.bundle.get("gl.fd.protected.search"));
 
         Table grid = new Table();
         final Runnable[] rebuildGrid = {null};
@@ -230,18 +230,18 @@ public class CustomBuildLogic {
         dialog.cont.table(top -> {
             top.image(Icon.zoom).padRight(6f);
             top.add(searchField).width(280f).padRight(8f);
-            top.button("По умолчанию", () -> {
+            top.button("@settings.reset", () -> {
                 resetProtectedToDefaults(true);
                 rebuildGrid[0].run();
             }).height(38f).padRight(4f);
-            top.button("Очистить", () -> {
+            top.button(arc.Core.bundle.get("gl.fd.protected.clear"), () -> {
                 protectedBlocks.clear();
                 saveProtectedBlocks();
                 rebuildGrid[0].run();
             }).height(38f);
         }).row();
 
-        dialog.cont.label(() -> "Выбрано блоков: " + protectedBlocks.size).padBottom(4f).row();
+        dialog.cont.label(() -> arc.Core.bundle.format("gl.fd.protected.count", protectedBlocks.size)).padBottom(4f).row();
 
         ScrollPane pane = new ScrollPane(grid);
         pane.setFadeScrollBars(false);

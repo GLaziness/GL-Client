@@ -136,7 +136,7 @@ public class AutoDrillPlacer{
     }
 
     private static void start(){
-        if(player.unit() == null || !player.unit().canBuild()) ui.showInfoFade("Текущий юнит не умеет строить - планы просто встанут в очередь");
+        if(player.unit() == null || !player.unit().canBuild()) ui.showInfoFade(arc.Core.bundle.get("gl.fd.autodrill.cantbuild"));
         step = Step.vein;
         resetVein();
         if(overlay != null) overlay.remove();
@@ -293,14 +293,14 @@ public class AutoDrillPlacer{
         }
         bridge = (BufferedItemBridge)content.blocks().find(b -> b instanceof BufferedItemBridge && b.isPlaceable() && b.unlockedNow() && b.environmentBuildable());
         if(drills.isEmpty() || conveyors.isEmpty()){
-            ui.showInfoFade(drills.isEmpty() ? "Нет доступных буров для " + item.localizedName : "Нет доступных конвейеров");
+            ui.showInfoFade(drills.isEmpty() ? arc.Core.bundle.format("gl.fd.autodrill.nodrills", item.localizedName) : arc.Core.bundle.get("gl.fd.autodrill.noconveyors"));
             return;
         }
         String saved = Core.settings.getString("autodrill-conveyor", "");
         conveyor = conveyors.find(c -> c.name.equals(saved));
         if(conveyor == null) conveyor = conveyors.first();
 
-        if(vein.size >= maxVein) ui.showInfoFade("Жила слишком большая - взята часть из " + maxVein + " тайлов");
+        if(vein.size >= maxVein) ui.showInfoFade(arc.Core.bundle.format("gl.fd.autodrill.veinbig", maxVein));
         drill = null;
         layout = null;
         step = Step.drill;
@@ -1043,13 +1043,13 @@ public class AutoDrillPlacer{
 
     private static void place(){
         if(layout == null){
-            ui.showInfoFade("Не получилось разместить буры");
+            ui.showInfoFade(arc.Core.bundle.get("gl.fd.autodrill.failed"));
             return;
         }
-        if(layout.route == -2) ui.showInfoFade("Маршрут не найден - ставлю только поле");
+        if(layout.route == -2) ui.showInfoFade(arc.Core.bundle.get("gl.fd.autodrill.noroute"));
         control.input.flushPlans(layout.plans);
         for(int i = 0; i < layout.bridgeLinks.size; i += 2) mindustry.client.utils.PlastaniumCrossings.manageBridge(layout.bridgeLinks.get(i), layout.bridgeLinks.get(i + 1));
-        ui.showInfoFade("Буров: " + layout.drills + ", конвейеров: " + layout.conveyors + (layout.route > 0 ? ", маршрут: " + layout.route : "") + " (" + Strings.autoFixed(layout.rate, 2) + "/с)");
+        ui.showInfoFade(arc.Core.bundle.format("gl.fd.autodrill.placed", layout.drills, layout.conveyors) + (layout.route > 0 ? arc.Core.bundle.format("gl.fd.autodrill.placedroute", layout.route) : "") + " (" + Strings.autoFixed(layout.rate, 2) + arc.Core.bundle.get("gl.fd.persec") + ")");
 
         //остаёмся в режиме, чтобы можно было сразу взять следующую жилу
         step = Step.vein;
@@ -1097,21 +1097,21 @@ public class AutoDrillPlacer{
 
     private static String hint(){
         if(step == Step.vein){
-            return item == null ? "Наведи на жилу руды и нажми ЛКМ" : "ЛКМ - выбрать жилу [lightgray](" + vein.size + " тайлов " + item.localizedName + ")";
+            return item == null ? arc.Core.bundle.get("gl.fd.autodrill.hint.vein") : arc.Core.bundle.format("gl.fd.autodrill.hint.pick", vein.size, item.localizedName);
         }
-        if(step == Step.drill) return "Выбери бур  [lightgray]ЛКМ по карте - другая жила, ПКМ - назад";
-        return "ЛКМ - точка вывода и установка  [lightgray]бур меняется кнопками ниже, ПКМ - назад";
+        if(step == Step.drill) return arc.Core.bundle.get("gl.fd.autodrill.hint.drill");
+        return arc.Core.bundle.get("gl.fd.autodrill.hint.target");
     }
 
     private static String stats(Layout l){
-        if(l == null) return step == Step.target ? "[scarlet]Сюда не разместить" : "";
+        if(l == null) return step == Step.target ? "[scarlet]" + arc.Core.bundle.get("gl.fd.autodrill.cantplace") : "";
         StringBuilder sb = new StringBuilder();
-        sb.append("Буров: ").append(l.drills).append("  Выход: [accent]").append(Strings.autoFixed(l.rate, 2)).append("/с[]");
-        if(l.rawRate > l.rate + 0.001f) sb.append(" [lightgray](жила даёт ").append(Strings.autoFixed(l.rawRate, 2)).append(")[]");
-        sb.append(" из ").append(Strings.autoFixed(transportSpeed(), 1));
-        sb.append(l.chess ? "  Мостов: " : "  Конвейеров: ").append(l.conveyors);
-        if(l.route == -2) sb.append("  [scarlet]маршрут не найден");
-        else if(l.route >= 0) sb.append("  Маршрут: ").append(l.route).append(useBridges() ? " мостов" : " конв.");
+        sb.append(arc.Core.bundle.get("gl.fd.autodrill.stat.drills")).append(" ").append(l.drills).append("  ").append(arc.Core.bundle.get("gl.fd.autodrill.stat.output")).append(" [accent]").append(Strings.autoFixed(l.rate, 2)).append(arc.Core.bundle.get("gl.fd.persec")).append("[]");
+        if(l.rawRate > l.rate + 0.001f) sb.append(" [lightgray](").append(arc.Core.bundle.format("gl.fd.autodrill.stat.raw", Strings.autoFixed(l.rawRate, 2))).append(")[]");
+        sb.append(" / ").append(Strings.autoFixed(transportSpeed(), 1));
+        sb.append("  ").append(arc.Core.bundle.get(l.chess ? "gl.fd.autodrill.stat.bridges" : "gl.fd.autodrill.stat.conveyors")).append(" ").append(l.conveyors);
+        if(l.route == -2) sb.append("  [scarlet]").append(arc.Core.bundle.get("gl.fd.autodrill.stat.noroute"));
+        else if(l.route >= 0) sb.append("  ").append(arc.Core.bundle.format(useBridges() ? "gl.fd.autodrill.stat.routebridges" : "gl.fd.autodrill.stat.routeconveyors", l.route));
         return sb.toString();
     }
 
@@ -1123,10 +1123,10 @@ public class AutoDrillPlacer{
 
         p.table(head -> {
             head.label(() -> item == null ? "" : item.emoji()).padRight(4);
-            head.add("[accent]Авто-буры").padRight(8);
+            head.add("[accent]" + arc.Core.bundle.get("gl.fd.autodrill")).padRight(8);
             head.label(AutoDrillPlacer::hint).growX().left();
-            head.button(Icon.settingsSmall, Styles.clearNonei, AutoDrillPlacer::showSettings).size(36f).tooltip("Настройки");
-            head.button(Icon.cancelSmall, Styles.clearNonei, AutoDrillPlacer::stop).size(36f).tooltip("Выход");
+            head.button(Icon.settingsSmall, Styles.clearNonei, AutoDrillPlacer::showSettings).size(36f).tooltip("@settings");
+            head.button(Icon.cancelSmall, Styles.clearNonei, AutoDrillPlacer::stop).size(36f).tooltip("@close");
         }).growX().row();
 
         if(step == Step.vein) return;
@@ -1140,53 +1140,53 @@ public class AutoDrillPlacer{
                 b.setDisabled(() -> previews.get(d) == null);
                 t.label(() -> {
                     Layout lp = previews.get(d);
-                    return lp == null ? "[gray]-" : "x" + lp.drills + "\n[accent]" + Strings.autoFixed(lp.rate, 1) + "/с";
+                    return lp == null ? "[gray]-" : "x" + lp.drills + "\n[accent]" + Strings.autoFixed(lp.rate, 1) + arc.Core.bundle.get("gl.fd.persec");
                 }).padRight(10).left();
                 if(pre == null) b.getImage().setColor(Pal.gray);
             }
             t.image().width(2f).fillY().color(Pal.gray).padLeft(4).padRight(8);
             for(Conveyor c : conveyors){
                 t.button(new TextureRegionDrawable(c.uiIcon), Styles.clearNoneTogglei, 32f, () -> chooseConveyor(c))
-                .size(46f).checked(btn -> !bridgeTransport() && conveyor == c).tooltip(c.localizedName + " (" + Strings.autoFixed(c.displayedSpeed, 1) + "/с)");
+                .size(46f).checked(btn -> !bridgeTransport() && conveyor == c).tooltip(c.localizedName + " (" + Strings.autoFixed(c.displayedSpeed, 1) + arc.Core.bundle.get("gl.fd.persec") + ")");
             }
             if(bridge != null){
                 t.button(new TextureRegionDrawable(bridge.uiIcon), Styles.clearNoneTogglei, 32f, AutoDrillPlacer::chooseBridgeTransport)
-                .size(46f).checked(btn -> bridgeTransport()).tooltip(bridge.localizedName + " внутри поля (" + Strings.autoFixed(bridge.displayedSpeed, 1) + "/с)");
+                .size(46f).checked(btn -> bridgeTransport()).tooltip(arc.Core.bundle.format("gl.fd.autodrill.bridgeinside", bridge.localizedName) + " (" + Strings.autoFixed(bridge.displayedSpeed, 1) + arc.Core.bundle.get("gl.fd.persec") + ")");
             }
             if(bridge != null){
                 t.image().width(2f).fillY().color(Pal.gray).padLeft(4).padRight(8);
-                t.add("Вывод:").padRight(4);
+                t.add(arc.Core.bundle.get("gl.fd.autodrill.output")).padRight(4);
                 t.button(Icon.rightSmall, Styles.clearNoneTogglei, () -> chooseBridges(false))
-                .size(46f).checked(btn -> !useBridges()).tooltip("Конвейером");
+                .size(46f).checked(btn -> !useBridges()).tooltip(arc.Core.bundle.get("gl.fd.autodrill.byconveyor"));
                 t.button(new TextureRegionDrawable(bridge.uiIcon), Styles.clearNoneTogglei, 32f, () -> chooseBridges(true))
-                .size(46f).checked(btn -> useBridges()).tooltip(bridge.localizedName + " - прыгает через препятствия");
+                .size(46f).checked(btn -> useBridges()).tooltip(arc.Core.bundle.format("gl.fd.autodrill.bybridge", bridge.localizedName));
             }
         }).left().row();
 
         p.table(t -> {
             t.left();
-            t.add("Схема:").padRight(6);
-            t.button("Прямая", Styles.flatTogglet, () -> choosePattern(false)).size(120f, 36f).checked(b -> !chess())
-            .tooltip("Ряды конвейеров через равные промежутки, буры по обе стороны");
-            t.button("Шахматная", Styles.flatTogglet, () -> choosePattern(true)).size(120f, 36f).checked(b -> chess())
-            .disabled(b -> bridge == null).tooltip("Мосты через каждые 3 тайла, вокруг каждого 4 бура вертушкой - без пустых тайлов. Только буры 2x2");
+            t.add(arc.Core.bundle.get("gl.fd.autodrill.pattern")).padRight(6);
+            t.button(arc.Core.bundle.get("gl.fd.autodrill.pattern.rows"), Styles.flatTogglet, () -> choosePattern(false)).size(120f, 36f).checked(b -> !chess())
+            .tooltip(arc.Core.bundle.get("gl.fd.autodrill.pattern.rows.tip"));
+            t.button(arc.Core.bundle.get("gl.fd.autodrill.pattern.chess"), Styles.flatTogglet, () -> choosePattern(true)).size(120f, 36f).checked(b -> chess())
+            .disabled(b -> bridge == null).tooltip(arc.Core.bundle.get("gl.fd.autodrill.pattern.chess.tip"));
         }).left().row();
 
-        p.label(() -> step == Step.target ? stats(layout) : "Нажми на бур, затем укажи, куда вывести руду").left();
+        p.label(() -> step == Step.target ? stats(layout) : arc.Core.bundle.get("gl.fd.autodrill.hint.start")).left();
     }
 
     public static void showSettings(){
         if(settingsDialog == null){
-            settingsDialog = new BaseDialog("Авто-буры: настройки");
+            settingsDialog = new BaseDialog(arc.Core.bundle.get("gl.fd.autodrill.settings"));
             settingsDialog.addCloseButton();
             settingsDialog.cont.table(t -> {
                 t.defaults().left().pad(4);
-                slider(t, "autodrill-minore", 50, 0, 100, 5, v -> "Мин. руды под буром: " + v + "%");
-                slider(t, "autodrill-compact", 80, 0, 100, 10, v -> "Компактность: " + v + "% [lightgray](100 - сплошное пятно от клика, 0 - сначала богатые места)");
-                t.check("Ограничивать выход одним конвейером", Core.settings.getBool("autodrill-cap", true), b -> Core.settings.put("autodrill-cap", b)).row();
-                slider(t, "autodrill-cappct", 100, 50, 300, 10, v -> "Загрузка конвейера: " + v + "%");
-                t.check("Строить маршрут до точки вывода", Core.settings.getBool("autodrill-route", true), b -> Core.settings.put("autodrill-route", b)).row();
-                t.add("[lightgray]Клавиша режима настраивается в управлении (FD: auto_drill)").row();
+                slider(t, "autodrill-minore", 50, 0, 100, 5, v -> arc.Core.bundle.format("gl.fd.autodrill.minore", v));
+                slider(t, "autodrill-compact", 80, 0, 100, 10, v -> arc.Core.bundle.format("gl.fd.autodrill.compact", v));
+                t.check(arc.Core.bundle.get("gl.fd.autodrill.cap"), Core.settings.getBool("autodrill-cap", true), b -> Core.settings.put("autodrill-cap", b)).row();
+                slider(t, "autodrill-cappct", 100, 50, 300, 10, v -> arc.Core.bundle.format("gl.fd.autodrill.cappct", v));
+                t.check(arc.Core.bundle.get("gl.fd.autodrill.route"), Core.settings.getBool("autodrill-route", true), b -> Core.settings.put("autodrill-route", b)).row();
+                t.add("[lightgray]" + arc.Core.bundle.get("gl.fd.autodrill.keyhint")).row();
             });
             settingsDialog.hidden(AutoDrillPlacer::recompute);
         }

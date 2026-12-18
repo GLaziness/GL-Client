@@ -147,7 +147,7 @@ public class ProductionAnalyzerFrag{
 
             t.table(Styles.black6, main -> {
                 main.margin(12f);
-                main.add("[accent]PRODUCTION ANALYZER[]").padBottom(6f).row();
+                main.add(arc.Core.bundle.get("gl.ui.productionanalyzer.1")).padBottom(6f).row();
                 main.image().growX().height(2f).color(Pal.accent).padBottom(8f).row();
                 main.table(s -> summaryTable = s).growX().left().padBottom(4f).row();
                 main.image().growX().height(2f).color(Pal.accent).padBottom(8f).row();
@@ -155,10 +155,10 @@ public class ProductionAnalyzerFrag{
                 main.table(h -> {
                     h.left();
                     h.add().width(colIcon);
-                    h.add("[lightgray]Block / Resource").width(colName).left().get().setFontScale(0.85f);
-                    headerLabel(h, "[lightgray]Realtime", colVal);
+                    h.add(arc.Core.bundle.get("gl.ui.productionanalyzer.2")).width(colName).left().get().setFontScale(0.85f);
+                    headerLabel(h, arc.Core.bundle.get("gl.ui.productionanalyzer.3"), colVal);
                     headerLabel(h, "[lightgray]Max", colVal);
-                    h.add("[lightgray]Required").width(colReq).left().padLeft(10f).get().setFontScale(0.85f);
+                    h.add(arc.Core.bundle.get("gl.ui.productionanalyzer.4")).width(colReq).left().padLeft(10f).get().setFontScale(0.85f);
                 }).growX().row();
 
                 main.image().growX().height(1f).color(Color.darkGray).padBottom(6f).row();
@@ -592,7 +592,7 @@ public class ProductionAnalyzerFrag{
             if(c != null) r.image(c.uiIcon).size(16f).padLeft(6f).width(colIcon - 6f);
             else r.image(Icon.power).color(Pal.power).size(16f).padLeft(6f).width(colIcon - 6f);
 
-            Label name = r.add(c != null ? c.localizedName : "Power").width(colName).left().padLeft(4f).get();
+            Label name = r.add(c != null ? c.localizedName : arc.Core.bundle.get("gl.ui.productionanalyzer.5")).width(colName).left().padLeft(4f).get();
             name.setFontScale(0.85f);
             name.setEllipsis(true);
 

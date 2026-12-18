@@ -252,19 +252,18 @@ public class PowerFixer{
             queue.clear();
             current = null;
         }
-        String text = "[accent]fixpower:[] подключено связей: " + linksAdded + (linksRemoved > 0 ? ", снято лишних: " + linksRemoved : "")
-            + (linksMoved > 0 ? ", передано соседям: " + linksMoved : "");
+        String text = "[accent]fixpower:[] " + arc.Core.bundle.format("gl.fd.fixpower.added", linksAdded) + (linksRemoved > 0 ? ", " + arc.Core.bundle.format("gl.fd.fixpower.removed", linksRemoved) : "")
+            + (linksMoved > 0 ? ", " + arc.Core.bundle.format("gl.fd.fixpower.moved", linksMoved) : "");
         if(linksAdded == 0){
             // чтобы было видно, почему ничего не произошло
-            text += "\n[lightgray]сетей без энергии: " + statDeficits + ", доноров: " + statDonors + ", пар в радиусе узлов: " + statPairs;
+            text += "\n[lightgray]" + arc.Core.bundle.format("gl.fd.fixpower.stats", statDeficits, statDonors, statPairs);
             if(statOverload > 0){
-                text += "\nотсечено перегрузкой: " + statOverload + " (не хватает запаса минимум " + Strings.autoFixed(statMissing * 60f, 1) + "/с)";
+                text += "\n" + arc.Core.bundle.format("gl.fd.fixpower.overload", statOverload, Strings.autoFixed(statMissing * 60f, 1));
             }
             if(statFull > 0){
                 countFullDiagnostics();
-                text += "\nнужных узлов без слотов: " + statFull + ", из них с лишней связью: " + statFullRedundant
-                    + ", можно разгрузить соседом: " + statFullMovable;
-                if(statFullRedundant + statFullMovable > 0 && !freeSlotsOnce()) text += " (включите освобождение слотов в настройках)";
+                text += "\n" + arc.Core.bundle.format("gl.fd.fixpower.full", statFull, statFullRedundant, statFullMovable);
+                if(statFullRedundant + statFullMovable > 0 && !freeSlotsOnce()) text += " (" + arc.Core.bundle.get("gl.fd.fixpower.enablefree") + ")";
             }
         }
         ui.chatfrag.addMsg(text);
