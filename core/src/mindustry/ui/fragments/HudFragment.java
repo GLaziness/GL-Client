@@ -52,6 +52,8 @@ public class HudFragment{
 
     public PlacementFragment blockfrag = new PlacementFragment();
     public CoreItemsDisplay coreItems = new CoreItemsDisplay();
+    /** GL: holds the core items panel; UI mods put their own resource panel in it in place of {@link #coreItems}. */
+    private Collapser coreItemsCollapser;
     /** Отдельный узел "кто что копает" рядом со счётчиком ресурсов: свои строки, своя пересборка. */
     public MiningHudTable miningHud = new MiningHudTable();
     public boolean shown = true;
@@ -721,7 +723,8 @@ public class HudFragment{
 
             t.table(c -> {
                 //core items
-                c.top().collapser(coreItems, () -> Core.settings.getBool("coreitems") && shown()).fillX().row();
+                coreItemsCollapser = c.top().collapser(coreItems, () -> Core.settings.getBool("coreitems") && shown()).fillX().get();
+                c.row();
 
                 float notifDuration = 240f;
 
@@ -808,9 +811,26 @@ public class HudFragment{
             miningWrap.pack();
 
             float x, y;
-            if(Core.settings.getBool("coreitems") && coreItems.getWidth() > 1f){
-                Tmp.v1.set(coreItems.getWidth(), coreItems.getHeight());
-                coreItems.localToAscendantCoordinates(parent, Tmp.v1);
+            // GL: anchor to whatever panel sits in the core items slot now: UI mods (Extended UI) swap
+            // their own resource panel in, and the detached coreItems then reports its old, unplaced bounds.
+            // Its edges are taken from what is laid out inside it, since the panel is centered in a wider slot
+            arc.scene.Element panel = coreItemsCollapser == null || coreItemsCollapser.getChildren().isEmpty() ? null : coreItemsCollapser.getChildren().first();
+            float right = -1f, top = -1f;
+            if(Core.settings.getBool("coreitems") && panel instanceof arc.scene.Group panelGroup && panel.isDescendantOf(parent)){
+                for(arc.scene.Element child : panelGroup.getChildren()){
+                    if(!child.visible) continue;
+                    right = Math.max(right, child.x + child.getWidth());
+                    top = Math.max(top, child.y + child.getHeight());
+                }
+            }
+            if(right > 0f){
+                // the background extends past the content by the table's margin
+                if(panel instanceof Table panelTable){
+                    right += panelTable.getMarginRight();
+                    top += panelTable.getMarginTop();
+                }
+                Tmp.v1.set(right, top);
+                panel.localToAscendantCoordinates(parent, Tmp.v1);
                 x = Tmp.v1.x + Scl.scl(4f);
                 y = Tmp.v1.y - miningWrap.getHeight();
             }else{
