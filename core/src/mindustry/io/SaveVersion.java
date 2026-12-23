@@ -29,6 +29,9 @@ import java.util.*;
 import static mindustry.Vars.*;
 
 public abstract class SaveVersion extends SaveFileReader{
+    /** Larger than any map the editor makes; bigger ones would only exhaust memory when loaded or previewed. */
+    public static final int maxMapSize = 8192;
+
     protected static OrderedMap<String, CustomChunk> customChunks = new OrderedMap<>();
 
     public final int version;
@@ -130,7 +133,7 @@ public abstract class SaveVersion extends SaveFileReader{
             "saved", Time.millis(),
             "playtime", headless ? 0 : control.saves.getTotalPlaytime(),
             "build", Version.build,
-            "mapname", state.map.name(),
+            "mapname", result.get("name", state.map.name()), //prefer existing map names, and fall back to state.map.name() only when it isn't named
             "wave", state.wave,
             "tick", state.tick,
             "wavetime", state.wavetime,
@@ -293,6 +296,7 @@ public abstract class SaveVersion extends SaveFileReader{
         var context = state.context;
         int width = stream.readUnsignedShort();
         int height = stream.readUnsignedShort();
+        if(width > maxMapSize || height > maxMapSize) throw new IOException("Map is too large: " + width + "x" + height);
 
         //GL: width * height overflows int for 65535x65535; no real map comes close to the editor's 5000x5000
         if(width <= 0 || height <= 0 || (long)width * height > 5000L * 5000L) throw new IOException("Invalid map size: " + width + "x" + height);
@@ -593,7 +597,12 @@ public abstract class SaveVersion extends SaveFileReader{
                 }
             }
 
-            assets.add(asset);
+            //paths are used as file paths when the data is edited or exported
+            if(DataAsset.validPath(path)){
+                assets.add(asset);
+            }else{
+                Log.warn("Skipping asset with an invalid path: @", path);
+            }
         }
 
         Events.fire(new DataPatchLoadEvent(assets));

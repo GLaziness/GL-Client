@@ -31,6 +31,7 @@ import mindustry.gen.*;
 import mindustry.graphics.*;
 import mindustry.input.*;
 import mindustry.logic.*;
+import mindustry.mod.data.*;
 import mindustry.service.*;
 import mindustry.type.*;
 import mindustry.type.Planet;
@@ -434,6 +435,7 @@ public class SettingsMenuDialog extends BaseDialog{
         client.checkPref("blockreplace", true);
         client.checkPref("instantturn", true);
         client.checkPref("autoboost", false);
+        client.checkPref("unitboosthold", true);
         client.checkPref("assumeunstrict", false);
         client.checkPref("returnonmove", false);
         client.checkPref("nostrafepenalty", false);
@@ -668,7 +670,6 @@ public class SettingsMenuDialog extends BaseDialog{
 
         game.checkPref("doubletapmine", false);
         game.checkPref("commandmodehold", true);
-        game.checkPref("unitboosthold", true);
 
         if(steam){
             game.sliderPref("playerlimit", 16, 2, 250, i -> {
@@ -788,6 +789,10 @@ public class SettingsMenuDialog extends BaseDialog{
         graphics.checkPref("indicators", true);
         // graphics.checkPref("showweather", true); FINISHME: Move client weather alpha to this
         graphics.checkPref("animatedwater", true);
+
+        if(Shaders.shield != null){
+            graphics.checkPref("animatedshields", true);
+        }
 
         graphics.checkPref("bloom", true, val -> renderer.toggleBloom(val));
 
@@ -932,8 +937,11 @@ public class SettingsMenuDialog extends BaseDialog{
         //GL: every entry lands inside the data folder; names like ../../x are skipped (zip-slip)
         zipped.walk(f -> {
             Fi target = safeChild(base, f.path());
-            if(target != null) f.copyTo(target);
-            else Log.warn("Skipped a data import entry outside the data folder: @", f.path());
+            if(target != null){
+                //delete in case of read-only file
+                if(!target.isDirectory()) target.delete();
+                f.copyTo(target);
+            }else Log.warn("Skipped a data import entry outside the data folder: @", f.path());
         });
 
         if(copy != null) copy.delete();
