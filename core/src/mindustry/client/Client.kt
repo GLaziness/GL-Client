@@ -14,6 +14,7 @@ import mindustry.client.antigrief.*
 import mindustry.client.claj.*
 import mindustry.client.crypto.*
 import mindustry.client.fallen.*
+import mindustry.client.input.*
 import mindustry.client.navigation.*
 import mindustry.client.navigation.Navigation.getAllyTree
 import mindustry.client.navigation.Navigation.getTree
@@ -63,6 +64,7 @@ object Client {
 
         ClajSupport.init()
         NetworkChatButtons.init()
+        AnalogKeyboard.init()
     }
 
     fun update() {

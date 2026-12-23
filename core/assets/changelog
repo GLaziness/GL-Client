@@ -9,6 +9,7 @@
  * Novas and Velas help building: a panel button, right click to choose the types
  * Unit mining AI: safe mining, moving to another ore, retreating from fire, repairs, repeated commands
  * Colored chat (plain color, gradient, rainbow, fire) with a color picker
+ * NuPhy and Luminkey Magger magnetic keyboards: the lighter the movement keys are pressed, the slower the unit moves (Windows, controls settings)
  * Hide your cursor from other players (except in /history mode) and a see-through own unit
  * Plastanium conveyor bridges, circle assist with routes
  * Build plan sharing with Foo/GL clients is a setting now, on by default

@@ -25,6 +25,7 @@ import mindustry.client.communication.*;
 import mindustry.client.fallen.CustomBuildLogic;
 import mindustry.client.fallen.HistoryRenderer;
 import mindustry.client.fallen.UnitSchemBuilder;
+import mindustry.client.input.*;
 import mindustry.client.navigation.*;
 import mindustry.client.navigation.waypoints.*;
 import mindustry.client.ui.*;
@@ -520,14 +521,14 @@ public class DesktopInput extends InputHandler{
                 if(state.gameOver && !state.rules.pvp) followGameEndPan = false;
             }
 
-            if(Core.settings.getBool("returnonmove") && ((!input.keyDown(Binding.freecamModifier) && (Math.abs(Core.input.axis(Binding.moveX)) > 0 || Math.abs(Core.input.axis(Binding.moveY)) > 0)) || input.keyDown(Binding.mouseMove))){
+            if(Core.settings.getBool("returnonmove") && ((!input.keyDown(Binding.freecamModifier) && (Math.abs(AnalogKeyboard.axis(Binding.moveX)) > 0 || Math.abs(AnalogKeyboard.axis(Binding.moveY)) > 0)) || input.keyDown(Binding.mouseMove))){
                 panning = false;
                 spectating = null;
             }
         }
 
         // FINISHME(v147): Vanilla has some sort of detach keybind now, can we use that instead?
-        if(input.keyDown(Binding.freecamModifier) && (input.axis(Binding.moveX) != 0f || input.axis(Binding.moveY) != 0f) && scene.getKeyboardFocus() == null){
+        if(input.keyDown(Binding.freecamModifier) && (AnalogKeyboard.axis(Binding.moveX) != 0f || AnalogKeyboard.axis(Binding.moveY) != 0f) && scene.getKeyboardFocus() == null){
             spectating = null;
             panning = true;
             logicCutscene = false; // Cancel the cutscene
@@ -538,7 +539,7 @@ public class DesktopInput extends InputHandler{
             float speed = Time.delta;
             speed *= camera.width;
             speed /= 75f;
-            camera.position.add(input.axis(Binding.moveX) * speed, input.axis(Binding.moveY) * speed);
+            camera.position.add(AnalogKeyboard.axis(Binding.moveX) * speed, AnalogKeyboard.axis(Binding.moveY) * speed);
         }
 
         panning |= detached;
@@ -566,7 +567,7 @@ public class DesktopInput extends InputHandler{
                     panCam = true;
                 }
 
-                Core.camera.position.add(Tmp.v1.setZero().add(Core.input.axis(Binding.moveX), Core.input.axis(Binding.moveY)).nor().scl(camSpeed));
+                Core.camera.position.add(Tmp.v1.setZero().add(AnalogKeyboard.axis(Binding.moveX), AnalogKeyboard.axis(Binding.moveY)).limit(1f).scl(camSpeed));
             }else if((!player.dead() || spectating != null) && !panning && !mobileMode){
                 //TODO do not pan
                 Team corePanTeam = state.won ? state.rules.waveTeam : player.team();
@@ -1434,8 +1435,8 @@ public class DesktopInput extends InputHandler{
         boolean omni = unit.type.omniMovement;
 
         float speed = unit.speed();
-        float xa = Core.input.axis(Binding.moveX);
-        float ya = Core.input.axis(Binding.moveY);
+        float xa = AnalogKeyboard.axis(Binding.moveX);
+        float ya = AnalogKeyboard.axis(Binding.moveY);
         if(input.keyDown(Binding.freecamModifier) || ignoreKeys){
             xa = ya = 0f;
         }
@@ -1468,7 +1469,7 @@ public class DesktopInput extends InputHandler{
                 player.boosting = collisions.overlapsTile(rect, EntityCollisions::solid) || !unit.within(targetPos, 85f);
             }
         }else{
-            movement.set(xa, ya).nor().scl(speed);
+            movement.set(xa, ya).limit(1f).scl(speed); // GL: limit instead of nor, a light press on a magnetic keyboard gives less than 1
             if(Core.input.keyDown(Binding.mouseMove)){
                 movement.add(input.mouseWorld().sub(player).scl(1f / 25f * speed)).limit(speed);
             }

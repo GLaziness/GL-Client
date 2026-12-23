@@ -20,6 +20,7 @@ import arc.util.io.*;
 import mindustry.*;
 import mindustry.client.*;
 import mindustry.client.antigrief.*;
+import mindustry.client.input.*;
 import mindustry.client.ui.*;
 import mindustry.client.utils.*;
 import mindustry.content.*;
@@ -441,6 +442,19 @@ public class SettingsMenuDialog extends BaseDialog{
         client.checkPref("nostrafepenalty", false);
         client.checkPref("decreasedrift", false);
         client.checkPref("zerodrift", false);
+        if(OS.isWindows){
+            client.checkPref("analogmovement", true);
+            client.sliderPref("analogfulldepth", 80, 30, 100, 5, s -> s + "%");
+            client.pref(new SettingsTable.Setting("analogstatus"){
+                @Override
+                public void add(SettingsTable table){
+                    table.label(() -> AnalogKeyboard.connected() ?
+                        bundle.format("client.setting.analogstatus.depth", Mathf.round(AnalogKeyboard.depth(Binding.moveX, Binding.moveY) * 100f)) :
+                        bundle.get("client.setting.analogstatus.none")).color(Color.lightGray).left().padTop(4f);
+                    table.row();
+                }
+            });
+        }
         client.checkPref("fastrespawn", false);
         client.checkPref("sendbuildplans", true, b -> ClientVars.dispatchingBuildPlans = b);
 
